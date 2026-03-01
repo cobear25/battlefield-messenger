@@ -1,0 +1,256 @@
+using UnityEngine;
+using System.Collections.Generic;
+
+public class GameController : MonoBehaviour
+{
+    public Sprite sandSprite;
+    public Sprite grassSprite;
+    public Sprite woodSprite;
+    public GameObject gridCellPrefab;
+    float cellSize = 1f;
+
+    Color lightColor = Color.white;
+    Color darkColor = new Color(0.95f, 0.95f, 0.95f);
+
+    int gridWidth = 50;
+    int mainIslandHeight = 50;
+
+    float noiseScale = 0.08f;
+    float islandFill = 0.5f;
+    float peninsulaStrength = 0.4f;
+
+    const int DockWidth = 3;
+    const int DockHeightMin = 8;
+    const int DockHeightMax = 12;
+
+    int dockHeight;
+    int GridHeight => mainIslandHeight;
+    int DockStartY => 0;
+    private Transform gridContainer;
+    private bool[,] islandMask;
+    private Vector2Int dockCenterCell;
+
+    /// <summary>World position of the dock center (player start).</summary>
+    public Vector2 DockCenterWorld => CellToWorld(dockCenterCell);
+
+    private void Awake()
+    {
+        islandMask = GenerateIslandMask();
+        SpawnGrid();
+    }
+
+    private bool[,] GenerateIslandMask()
+    {
+        dockHeight = Random.Range(DockHeightMin, DockHeightMax + 1);
+        int totalHeight = GridHeight;
+        float seedX = Random.Range(0f, 1000f);
+        float seedY = Random.Range(0f, 1000f);
+        float islandCenterX = (gridWidth - 1) * 0.5f;
+        float islandCenterY = (mainIslandHeight - 1) * 0.5f;
+        float maxDist = Mathf.Max((gridWidth - 1) * 0.5f, (mainIslandHeight - 1) * 0.5f);
+
+        bool[,] mask = new bool[gridWidth, totalHeight];
+
+        // Island: organic blob in rows 0 to mainIslandHeight - 1 (dock will overlap bottom)
+        for (int x = 0; x < gridWidth; x++)
+        {
+            for (int y = 0; y < totalHeight; y++)
+            {
+                float dx = x - islandCenterX;
+                float dy = y - islandCenterY;
+                float dist = Mathf.Sqrt(dx * dx + dy * dy);
+                float angle = Mathf.Atan2(dy, dx);
+
+                float noise = Mathf.PerlinNoise(seedX + x * noiseScale, seedY + y * noiseScale);
+                float angleNoise = Mathf.PerlinNoise(seedX + angle * 3f, seedY) * 0.3f;
+
+                float radius = (0.3f + islandFill * 0.4f + noise * 0.35f + angleNoise) * maxDist;
+                mask[x, y] = dist < radius;
+            }
+        }
+
+        int islandCenterYCell = mainIslandHeight / 2;
+        int dockCenterX = gridWidth / 2;
+        KeepOnlyConnectedToDock(mask, dockCenterX, islandCenterYCell);
+
+        dockCenterCell = new Vector2Int(dockCenterX, DockStartY + dockHeight / 2);
+        return mask;
+    }
+
+    private void KeepOnlyConnectedToDock(bool[,] mask, int startX, int startY)
+    {
+        int w = mask.GetLength(0);
+        int h = mask.GetLength(1);
+        bool[,] connected = new bool[w, h];
+        var queue = new Queue<Vector2Int>();
+        queue.Enqueue(new Vector2Int(startX, startY));
+        connected[startX, startY] = true;
+
+        int[] dx = { -1, 1, 0, 0 };
+        int[] dy = { 0, 0, -1, 1 };
+
+        while (queue.Count > 0)
+        {
+            var p = queue.Dequeue();
+            for (int i = 0; i < 4; i++)
+            {
+                int nx = p.x + dx[i];
+                int ny = p.y + dy[i];
+                if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+                if (connected[nx, ny] || !mask[nx, ny]) continue;
+                connected[nx, ny] = true;
+                queue.Enqueue(new Vector2Int(nx, ny));
+            }
+        }
+
+        for (int x = 0; x < w; x++)
+            for (int y = 0; y < h; y++)
+                mask[x, y] = connected[x, y];
+    }
+
+    private Vector2 CellToWorld(Vector2Int cell)
+    {
+        float offsetX = (gridWidth - 1) * cellSize * 0.5f;
+        float offsetY = (GridHeight - 1) * cellSize * 0.5f;
+        return new Vector2(
+            cell.x * cellSize - offsetX,
+            cell.y * cellSize - offsetY
+        );
+    }
+
+    private bool IsEdgeCell(int x, int y)
+    {
+        if (!islandMask[x, y]) return false;
+
+        int[] dx = { -1, 1, 0, 0 };
+        int[] dy = { 0, 0, -1, 1 };
+        // Depth 1: adjacent to non-land
+        for (int i = 0; i < 4; i++)
+        {
+            int nx = x + dx[i];
+            int ny = y + dy[i];
+            if (nx < 0 || nx >= gridWidth || ny < 0 || ny >= GridHeight)
+                return true;
+            if (!islandMask[nx, ny])
+                return true;
+        }
+        // Depth 2: adjacent to a cell that is adjacent to non-land
+        for (int i = 0; i < 4; i++)
+        {
+            int nx = x + dx[i];
+            int ny = y + dy[i];
+            if (nx < 0 || nx >= gridWidth || ny < 0 || ny >= GridHeight) continue;
+            if (!islandMask[nx, ny]) continue;
+            for (int j = 0; j < 4; j++)
+            {
+                int nnx = nx + dx[j];
+                int nny = ny + dy[j];
+                if (nnx < 0 || nnx >= gridWidth || nny < 0 || nny >= GridHeight)
+                    return true;
+                if (!islandMask[nnx, nny])
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private bool IsDockCell(int x, int y)
+    {
+        int dockCenterX = gridWidth / 2;
+        int dockMinX = dockCenterX - DockWidth / 2;
+        int dockMaxX = dockCenterX + DockWidth / 2;
+        return y >= DockStartY && y < DockStartY + dockHeight && x >= dockMinX && x <= dockMaxX;
+    }
+
+    private void SpawnGrid()
+    {
+        if (gridContainer != null)
+        {
+            foreach (Transform child in gridContainer)
+                Destroy(child.gameObject);
+            Destroy(gridContainer.gameObject);
+        }
+
+        gridContainer = new GameObject("Grid").transform;
+        gridContainer.SetParent(transform);
+        gridContainer.localPosition = Vector3.zero;
+
+        float offsetX = (gridWidth - 1) * cellSize * 0.5f;
+        float offsetY = (GridHeight - 1) * cellSize * 0.5f;
+
+        // 1. Spawn island cells (skip dock region — dock will replace those)
+        for (int x = 0; x < gridWidth; x++)
+        {
+            for (int y = 0; y < GridHeight; y++)
+            {
+                if (!islandMask[x, y]) continue;
+                if (IsDockCell(x, y)) continue;
+
+                Vector3 position = new Vector3(
+                    x * cellSize - offsetX,
+                    y * cellSize - offsetY,
+                    0f
+                );
+
+                GameObject cell = Instantiate(gridCellPrefab, position, Quaternion.identity, gridContainer);
+                cell.name = $"Cell_{x}_{y}";
+
+                bool isEdge = IsEdgeCell(x, y);
+                if (isEdge && sandSprite != null)
+                    cell.GetComponent<GridTile>().SetBaseSprite(sandSprite);
+                else if (grassSprite != null)
+                    cell.GetComponent<GridTile>().SetBaseSprite(grassSprite);
+
+                bool isLight = (x + y) % 2 == 0;
+                SetCellColor(cell, isLight ? lightColor : darkColor);
+            }
+        }
+
+        // 2. Spawn dock: 3 wide × dockHeight tall, overlapping bottom of island (replaces island cells there)
+        int dockCenterX = gridWidth / 2;
+        int dockMinX = dockCenterX - DockWidth / 2;
+        int dockMaxX = dockCenterX + DockWidth / 2;
+        for (int x = dockMinX; x <= dockMaxX; x++)
+        {
+            for (int y = DockStartY; y < DockStartY + dockHeight; y++)
+            {
+                Vector3 position = new Vector3(
+                    x * cellSize - offsetX,
+                    y * cellSize - offsetY,
+                    0f
+                );
+
+                GameObject cell = Instantiate(gridCellPrefab, position, Quaternion.identity, gridContainer);
+                cell.name = $"Dock_{x}_{y}";
+
+                if (woodSprite != null)
+                    cell.GetComponent<GridTile>().SetBaseSprite(woodSprite);
+
+                bool isLight = (x + y) % 2 == 0;
+                SetCellColor(cell, isLight ? lightColor : darkColor);
+            }
+        }
+    }
+
+    private static void SetCellColor(GameObject cell, Color color)
+    {
+        var spriteRenderer = cell.GetComponentInChildren<SpriteRenderer>();
+        if (spriteRenderer != null)
+        {
+            spriteRenderer.color = color;
+            return;
+        }
+
+        var renderer = cell.GetComponent<Renderer>();
+        if (renderer != null && renderer.sharedMaterial != null)
+        {
+            renderer.material.color = color;
+        }
+    }
+
+    public void GenerateGrid()
+    {
+        islandMask = GenerateIslandMask();
+        SpawnGrid();
+    }
+}
