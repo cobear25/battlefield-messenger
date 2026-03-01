@@ -7,6 +7,8 @@ public class GameController : MonoBehaviour
     public Sprite grassSprite;
     public Sprite woodSprite;
     public GameObject gridCellPrefab;
+    public PlayerController playerController;
+    public GameObject soldierPrefab;
     float cellSize = 1f;
 
     Color lightColor = Color.white;
@@ -29,14 +31,14 @@ public class GameController : MonoBehaviour
     private Transform gridContainer;
     private bool[,] islandMask;
     private Vector2Int dockCenterCell;
+    private List<GameObject> spawnedSoldiers = new List<GameObject>();
 
     /// <summary>World position of the dock center (player start).</summary>
     public Vector2 DockCenterWorld => CellToWorld(dockCenterCell);
 
     private void Awake()
     {
-        islandMask = GenerateIslandMask();
-        SpawnGrid();
+        GenerateGrid();
     }
 
     private bool[,] GenerateIslandMask()
@@ -108,7 +110,7 @@ public class GameController : MonoBehaviour
                 mask[x, y] = connected[x, y];
     }
 
-    private Vector2 CellToWorld(Vector2Int cell)
+    public Vector2 CellToWorld(Vector2Int cell)
     {
         float offsetX = (gridWidth - 1) * cellSize * 0.5f;
         float offsetY = (GridHeight - 1) * cellSize * 0.5f;
@@ -116,6 +118,36 @@ public class GameController : MonoBehaviour
             cell.x * cellSize - offsetX,
             cell.y * cellSize - offsetY
         );
+    }
+
+    /// <summary>Converts a world position to grid cell coordinates.</summary>
+    public Vector2Int WorldToCell(Vector2 worldPos)
+    {
+        float offsetX = (gridWidth - 1) * cellSize * 0.5f;
+        float offsetY = (GridHeight - 1) * cellSize * 0.5f;
+        return new Vector2Int(
+            Mathf.RoundToInt((worldPos.x + offsetX) / cellSize),
+            Mathf.RoundToInt((worldPos.y + offsetY) / cellSize)
+        );
+    }
+
+    /// <summary>True if this grid position has a cell (island or dock) the player can stand on.</summary>
+    public bool IsValidCell(int x, int y)
+    {
+        if (x < 0 || x >= gridWidth || y < 0 || y >= GridHeight) return false;
+        return islandMask[x, y] || IsDockCell(x, y);
+    }
+
+    /// <summary>True if a soldier is occupying this cell.</summary>
+    public bool HasSoldierAtCell(int x, int y)
+    {
+        spawnedSoldiers.RemoveAll(s => s == null);
+        foreach (var s in spawnedSoldiers)
+        {
+            Vector2Int c = WorldToCell(s.transform.position);
+            if (c.x == x && c.y == y) return true;
+        }
+        return false;
     }
 
     private bool IsEdgeCell(int x, int y)
@@ -250,7 +282,65 @@ public class GameController : MonoBehaviour
 
     public void GenerateGrid()
     {
+        foreach (var s in spawnedSoldiers)
+            if (s != null) Destroy(s);
+        spawnedSoldiers.Clear();
+
         islandMask = GenerateIslandMask();
         SpawnGrid();
+        Vector2 start = DockCenterWorld;
+        playerController.transform.position = new Vector3(start.x, start.y, playerController.transform.position.z);
+        AddSoldiers();
+    }
+
+    void AddSoldiers()
+    {
+        int soldiersToAdd = Random.Range(10, 20);
+        int centerX = gridWidth / 2;
+
+        var validLeft = new List<Vector2Int>();
+        var validRight = new List<Vector2Int>();
+        for (int x = 0; x < gridWidth; x++)
+        {
+            for (int y = 0; y < GridHeight; y++)
+            {
+                if (!IsValidCell(x, y)) continue;
+                if (x < centerX - 10) 
+                {
+                    validLeft.Add(new Vector2Int(x, y));
+                }
+                else if (x > centerX + 10) {
+                    validRight.Add(new Vector2Int(x, y));
+                }
+            }
+        }
+
+        var usedYLeft = new HashSet<int>();
+        for (int i = 0; i < soldiersToAdd; i++)
+        {
+            var candidates = new List<Vector2Int>();
+            foreach (var c in validLeft)
+                if (!usedYLeft.Contains(c.y)) candidates.Add(c);
+            if (candidates.Count == 0) break;
+            var cell = candidates[Random.Range(0, candidates.Count)];
+            usedYLeft.Add(cell.y);
+            Vector2 world = CellToWorld(cell);
+            var go = Instantiate(soldierPrefab, new Vector3(world.x, world.y, 0f), Quaternion.Euler(0, 0, 270));
+            spawnedSoldiers.Add(go);
+        }
+
+        var usedYRight = new HashSet<int>();
+        for (int i = 0; i < soldiersToAdd; i++)
+        {
+            var candidates = new List<Vector2Int>();
+            foreach (var c in validRight)
+                if (!usedYRight.Contains(c.y)) candidates.Add(c);
+            if (candidates.Count == 0) break;
+            var cell = candidates[Random.Range(0, candidates.Count)];
+            usedYRight.Add(cell.y);
+            Vector2 world = CellToWorld(cell);
+            var go = Instantiate(soldierPrefab, new Vector3(world.x, world.y, 0f), Quaternion.Euler(0, 0, 90));
+            spawnedSoldiers.Add(go);
+        }
     }
 }
