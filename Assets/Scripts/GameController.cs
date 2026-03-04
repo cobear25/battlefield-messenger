@@ -9,13 +9,14 @@ public class GameController : MonoBehaviour
     public GameObject gridCellPrefab;
     public PlayerController playerController;
     public GameObject soldierPrefab;
+    public Sprite[] soldierSprites;
     float cellSize = 1f;
 
     Color lightColor = Color.white;
     Color darkColor = new Color(0.95f, 0.95f, 0.95f);
 
-    int gridWidth = 50;
-    int mainIslandHeight = 50;
+    int gridWidth = 100;
+    int mainIslandHeight = 100;
 
     float noiseScale = 0.08f;
     float islandFill = 0.5f;
@@ -32,6 +33,10 @@ public class GameController : MonoBehaviour
     private bool[,] islandMask;
     private Vector2Int dockCenterCell;
     private List<GameObject> spawnedSoldiers = new List<GameObject>();
+    public List<Projectile> projectiles = new List<Projectile>();
+    int projectilesMovingCount;
+    int projectilesFinishedCount;
+    Vector2Int playerFromCell;
 
     /// <summary>World position of the dock center (player start).</summary>
     public Vector2 DockCenterWorld => CellToWorld(dockCenterCell);
@@ -75,7 +80,7 @@ public class GameController : MonoBehaviour
         int dockCenterX = gridWidth / 2;
         KeepOnlyConnectedToDock(mask, dockCenterX, islandCenterYCell);
 
-        dockCenterCell = new Vector2Int(dockCenterX, DockStartY + dockHeight / 2);
+        dockCenterCell = new Vector2Int(dockCenterX, DockStartY);
         return mask;
     }
 
@@ -290,28 +295,34 @@ public class GameController : MonoBehaviour
         SpawnGrid();
         Vector2 start = DockCenterWorld;
         playerController.transform.position = new Vector3(start.x, start.y, playerController.transform.position.z);
+        playerFromCell = WorldToCell(playerController.transform.position);
         AddSoldiers();
     }
 
     void AddSoldiers()
     {
-        int soldiersToAdd = Random.Range(10, 20);
+        int soldiersToAdd = Random.Range(8, 15);
         int centerX = gridWidth / 2;
+        int centerY = GridHeight / 2;
 
         var validLeft = new List<Vector2Int>();
         var validRight = new List<Vector2Int>();
+        var validBottom = new List<Vector2Int>();
+        var validTop = new List<Vector2Int>();
         for (int x = 0; x < gridWidth; x++)
         {
             for (int y = 0; y < GridHeight; y++)
             {
                 if (!IsValidCell(x, y)) continue;
-                if (x < centerX - 10) 
-                {
+                if (new Vector2Int(x, y) == dockCenterCell) continue;
+                if (y < centerY - 10)
+                    validBottom.Add(new Vector2Int(x, y));
+                else if (y > centerY + 10)
+                    validTop.Add(new Vector2Int(x, y));
+                else if (x < centerX - 10)
                     validLeft.Add(new Vector2Int(x, y));
-                }
-                else if (x > centerX + 10) {
+                else if (x > centerX + 10)
                     validRight.Add(new Vector2Int(x, y));
-                }
             }
         }
 
@@ -324,9 +335,7 @@ public class GameController : MonoBehaviour
             if (candidates.Count == 0) break;
             var cell = candidates[Random.Range(0, candidates.Count)];
             usedYLeft.Add(cell.y);
-            Vector2 world = CellToWorld(cell);
-            var go = Instantiate(soldierPrefab, new Vector3(world.x, world.y, 0f), Quaternion.Euler(0, 0, 270));
-            spawnedSoldiers.Add(go);
+            SpawnSoldier(cell, Vector2Int.right, 270f, 0);
         }
 
         var usedYRight = new HashSet<int>();
@@ -338,9 +347,167 @@ public class GameController : MonoBehaviour
             if (candidates.Count == 0) break;
             var cell = candidates[Random.Range(0, candidates.Count)];
             usedYRight.Add(cell.y);
-            Vector2 world = CellToWorld(cell);
-            var go = Instantiate(soldierPrefab, new Vector3(world.x, world.y, 0f), Quaternion.Euler(0, 0, 90));
-            spawnedSoldiers.Add(go);
+            SpawnSoldier(cell, Vector2Int.left, 90f, 1);
         }
+
+        var usedXBottom = new HashSet<int>();
+        for (int i = 0; i < soldiersToAdd; i++)
+        {
+            var candidates = new List<Vector2Int>();
+            foreach (var c in validBottom)
+                if (!usedXBottom.Contains(c.x)) candidates.Add(c);
+            if (candidates.Count == 0) break;
+            var cell = candidates[Random.Range(0, candidates.Count)];
+            usedXBottom.Add(cell.x);
+            SpawnSoldier(cell, Vector2Int.up, 0f, 2);
+        }
+
+        var usedXTop = new HashSet<int>();
+        for (int i = 0; i < soldiersToAdd; i++)
+        {
+            var candidates = new List<Vector2Int>();
+            foreach (var c in validTop)
+                if (!usedXTop.Contains(c.x)) candidates.Add(c);
+            if (candidates.Count == 0) break;
+            var cell = candidates[Random.Range(0, candidates.Count)];
+            usedXTop.Add(cell.x);
+            SpawnSoldier(cell, Vector2Int.down, 180f, 3);
+        }
+    }
+
+    void SpawnSoldier(Vector2Int cell, Vector2Int facing, float rotationZ, int spriteIndex)
+    {
+        Vector2 world = CellToWorld(cell);
+        var go = Instantiate(soldierPrefab, new Vector3(world.x, world.y, 0f), Quaternion.Euler(0, 0, rotationZ));
+        spawnedSoldiers.Add(go);
+        var soldier = go.GetComponent<Soldier>();
+        soldier.facingDirection = facing;
+        soldier.gameController = this;
+        soldier.GetComponent<SpriteRenderer>().sprite = soldierSprites[spriteIndex];
+        soldier.FireProjectile();
+    }
+
+    public void PlayerMoved()
+    {
+        projectilesMovingCount = projectiles.Count;
+        projectilesFinishedCount = 0;
+        foreach (var p in projectiles)
+            p.TurnPassed();
+        foreach (var s in spawnedSoldiers)
+        {
+            if (s != null)
+                s.GetComponent<Soldier>().TurnPassed();
+        }
+    }
+
+    public void ProjectileFinishedMove(Projectile projectile)
+    {
+        projectilesFinishedCount++;
+        if (IsOutOfBounds(projectile.cellPosition))
+        {
+            ProjectileHit(projectile);
+        }
+        if (projectilesFinishedCount >= projectilesMovingCount)
+            ResolveCellCollisions();
+    }
+
+    bool IsOutOfBounds(Vector2Int cell)
+    {
+        return cell.x < 0 || cell.x >= gridWidth || cell.y < 0 || cell.y >= GridHeight;
+    }
+
+    void ResolveCellCollisions()
+    {
+        var toDestroy = new HashSet<Projectile>();
+        var soldiersToDamage = new HashSet<Soldier>();
+        Vector2Int playerCell = playerController != null ? WorldToCell(playerController.transform.position) : new Vector2Int(int.MinValue, int.MinValue);
+
+        for (int i = 0; i < projectiles.Count; i++)
+        {
+            Projectile p = projectiles[i];
+            if (p == null) continue;
+
+            Vector2Int cell = p.cellPosition;
+
+            Soldier soldierAtCell = GetSoldierAtCell(cell);
+            if (soldierAtCell != null)
+            {
+                soldiersToDamage.Add(soldierAtCell);
+                toDestroy.Add(p);
+            }
+
+            if (playerController != null)
+            {
+                if (cell == playerCell)
+                {
+                    playerController.TakeDamage();
+                    toDestroy.Add(p);
+                }
+                else if ((p.fromCell == playerCell && p.cellPosition == playerFromCell) || (p.fromCell == playerFromCell && p.cellPosition == playerCell))
+                {
+                    playerController.TakeDamage();
+                    toDestroy.Add(p);
+                }
+            }
+
+            for (int j = i + 1; j < projectiles.Count; j++)
+            {
+                Projectile q = projectiles[j];
+                if (q == null) continue;
+
+                if (q.cellPosition == cell)
+                {
+                    toDestroy.Add(p);
+                    toDestroy.Add(q);
+                }
+                else if (p.fromCell == q.cellPosition && q.fromCell == p.cellPosition)
+                {
+                    toDestroy.Add(p);
+                    toDestroy.Add(q);
+                }
+            }
+        }
+
+        foreach (var s in soldiersToDamage)
+            if (s != null) s.TakeDamage();
+        foreach (var p in toDestroy)
+            if (p != null) ProjectileHit(p);
+
+        if (playerController != null)
+            playerFromCell = WorldToCell(playerController.transform.position);
+    }
+
+    Soldier GetSoldierAtCell(Vector2Int cell)
+    {
+        foreach (var go in spawnedSoldiers)
+        {
+            if (go == null) continue;
+            Vector2Int c = WorldToCell(go.transform.position);
+            if (c == cell) return go.GetComponent<Soldier>();
+        }
+        return null;
+    }
+
+    public void SoldierDestroyed(Soldier soldier)
+    {
+        spawnedSoldiers.Remove(soldier.gameObject);
+        Destroy(soldier.gameObject, 0.1f);
+    }
+
+    public void ProjectileHit(Projectile projectile)
+    {
+        projectiles.Remove(projectile);
+        Destroy(projectile.gameObject, 0.1f);
+    }
+
+    public void PlayerDestroyed(PlayerController player)
+    {
+        Destroy(player.gameObject, 0.1f);
+        GameOver();
+    }
+
+    void GameOver()
+    {
+        Debug.Log("Game Over");
     }
 }

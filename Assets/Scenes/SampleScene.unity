@@ -624,6 +624,12 @@ MonoBehaviour:
   gridCellPrefab: {fileID: 6144474286542964907, guid: edc1aa0fccace4b3ab35eba4f54010ac, type: 3}
   playerController: {fileID: 1772409128}
   soldierPrefab: {fileID: 8736037267082758726, guid: 1bb65d9c1139d48dfb4d394dd97b6d3d, type: 3}
+  soldierSprites:
+  - {fileID: -3868812660829053132, guid: 1da1e747932ce47a0882bf3dd4c2a180, type: 3}
+  - {fileID: -5589352860116733843, guid: be40ca3264f9441e4ae2425104731c3b, type: 3}
+  - {fileID: 1472101351656793931, guid: 51dbd9666394046d4bab5c02fd085f2f, type: 3}
+  - {fileID: -2254333735487822137, guid: d2cdf7675a7d545f18b30cb578ec5d4b, type: 3}
+  projectiles: []
 --- !u!4 &1281813914
 Transform:
   m_ObjectHideFlags: 0
@@ -845,7 +851,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4c66ae522af514c449188d8635221cd8, type: 3}
   m_Name: 
   m_EditorClassIdentifier: '::'
+  movesPerTurn: 2
   gameController: {fileID: 1281813913}
+  health: 3
 --- !u!1 &1950252042
 GameObject:
   m_ObjectHideFlags: 0
