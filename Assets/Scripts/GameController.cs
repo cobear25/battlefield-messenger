@@ -1,5 +1,6 @@
 using UnityEngine;
 using System.Collections.Generic;
+using TMPro;
 
 public class GameController : MonoBehaviour
 {
@@ -9,34 +10,49 @@ public class GameController : MonoBehaviour
     public GameObject gridCellPrefab;
     public PlayerController playerController;
     public GameObject soldierPrefab;
+    public GameObject rockPrefab;
     public Sprite[] soldierSprites;
+    public TMP_Text instructionsText;
     float cellSize = 1f;
+
+    static readonly string[] SoldierNames = {
+        "Captain Garfield", "Sergeant Webb", "Lieutenant Moss", "Corporal Hale", "Major Shaw",
+        "Captain Lance", "Colonel Reed", "Lieutenant Cross", "Sergeant Pike", "Captain Holt",
+        "Sergeant Blake", "Lieutenant Hayes", "Corporal Finch", "Major Croft", "Captain Doyle",
+        "Colonel Nash", "Sergeant Wade", "Lieutenant Burke", "Corporal Kent", "Major Sloane",
+        "Captain Mercer", "Sergeant Frost", "Lieutenant Gray", "Corporal Stone", "Colonel Wells",
+        "Captain Rhodes", "Sergeant Clay", "Lieutenant Fox", "Corporal Marsh", "Major Brooks",
+        "Captain Shaw", "Sergeant Lane", "Lieutenant Cole", "Corporal Dunn", "Colonel Price",
+        "Captain Rowe", "Sergeant Hunt", "Lieutenant Ford", "Corporal Page", "Major Dean"
+    };
 
     Color lightColor = Color.white;
     Color darkColor = new Color(0.95f, 0.95f, 0.95f);
 
-    int gridWidth = 100;
-    int mainIslandHeight = 100;
+    int gridWidth = 80;
+    int mainIslandHeight = 80;
 
     float noiseScale = 0.08f;
     float islandFill = 0.5f;
-    float peninsulaStrength = 0.4f;
 
     const int DockWidth = 3;
     const int DockHeightMin = 8;
     const int DockHeightMax = 12;
+    const int DockYOffset = 5;
 
     int dockHeight;
     int GridHeight => mainIslandHeight;
-    int DockStartY => 0;
+    int DockStartY => DockYOffset;
     private Transform gridContainer;
     private bool[,] islandMask;
     private Vector2Int dockCenterCell;
     private List<GameObject> spawnedSoldiers = new List<GameObject>();
+    private List<GameObject> spawnedRocks = new List<GameObject>();
     public List<Projectile> projectiles = new List<Projectile>();
     int projectilesMovingCount;
     int projectilesFinishedCount;
     Vector2Int playerFromCell;
+    Soldier currentMessageTarget;
 
     /// <summary>World position of the dock center (player start).</summary>
     public Vector2 DockCenterWorld => CellToWorld(dockCenterCell);
@@ -80,7 +96,7 @@ public class GameController : MonoBehaviour
         int dockCenterX = gridWidth / 2;
         KeepOnlyConnectedToDock(mask, dockCenterX, islandCenterYCell);
 
-        dockCenterCell = new Vector2Int(dockCenterX, DockStartY);
+        dockCenterCell = new Vector2Int(dockCenterX, DockStartY + dockHeight / 2);
         return mask;
     }
 
@@ -150,6 +166,17 @@ public class GameController : MonoBehaviour
         foreach (var s in spawnedSoldiers)
         {
             Vector2Int c = WorldToCell(s.transform.position);
+            if (c.x == x && c.y == y) return true;
+        }
+        return false;
+    }
+
+    public bool HasRockAtCell(int x, int y)
+    {
+        spawnedRocks.RemoveAll(r => r == null);
+        foreach (var r in spawnedRocks)
+        {
+            Vector2Int c = WorldToCell(r.transform.position);
             if (c.x == x && c.y == y) return true;
         }
         return false;
@@ -287,16 +314,22 @@ public class GameController : MonoBehaviour
 
     public void GenerateGrid()
     {
+        Debug.Log("Generating grid");
+        currentMessageTarget = null;
         foreach (var s in spawnedSoldiers)
             if (s != null) Destroy(s);
+        foreach (var r in spawnedRocks)
+            if (r != null) Destroy(r);
         spawnedSoldiers.Clear();
-
+        spawnedRocks.Clear();
         islandMask = GenerateIslandMask();
         SpawnGrid();
         Vector2 start = DockCenterWorld;
         playerController.transform.position = new Vector3(start.x, start.y, playerController.transform.position.z);
         playerFromCell = WorldToCell(playerController.transform.position);
         AddSoldiers();
+        AddRocks();
+        PickNewObjective();
     }
 
     void AddSoldiers()
@@ -375,6 +408,28 @@ public class GameController : MonoBehaviour
         }
     }
 
+    void AddRocks()
+    {
+        int rocksToAdd = Random.Range(20, 50);
+        for (int i = 0; i < rocksToAdd; i++)
+        {
+            Vector2Int cell = new Vector2Int(Random.Range(0, gridWidth), Random.Range(0, GridHeight));
+            if (!IsValidCell(cell.x, cell.y)) continue;
+            if (HasSoldierAtCell(cell.x, cell.y)) continue;
+            if (HasRockAtCell(cell.x, cell.y)) continue;
+            if (IsOutOfBounds(cell)) continue;
+            if (IsDockCell(cell.x, cell.y)) continue;
+            SpawnRock(cell);
+        }
+    }
+
+    void SpawnRock(Vector2Int cell)
+    {
+        Vector2 world = CellToWorld(cell);
+        var go = Instantiate(rockPrefab, new Vector3(world.x, world.y, 0f), Quaternion.identity);
+        spawnedRocks.Add(go);
+    }
+
     void SpawnSoldier(Vector2Int cell, Vector2Int facing, float rotationZ, int spriteIndex)
     {
         Vector2 world = CellToWorld(cell);
@@ -385,6 +440,64 @@ public class GameController : MonoBehaviour
         soldier.gameController = this;
         soldier.GetComponent<SpriteRenderer>().sprite = soldierSprites[spriteIndex];
         soldier.FireProjectile();
+    }
+
+    void PickNewObjective()
+    {
+        if (currentMessageTarget != null)
+            currentMessageTarget.SetAsMessageTarget(false);
+        currentMessageTarget = null;
+
+        var alive = new List<Soldier>();
+        foreach (var go in spawnedSoldiers)
+        {
+            if (go == null) continue;
+            var s = go.GetComponent<Soldier>();
+            if (s != null) alive.Add(s);
+        }
+        if (alive.Count == 0) return;
+
+        currentMessageTarget = alive[Random.Range(0, alive.Count)];
+        currentMessageTarget.SetAsMessageTarget(true);
+
+        string name = SoldierNames[Random.Range(0, SoldierNames.Length)];
+        Vector2Int targetCell = WorldToCell(currentMessageTarget.transform.position);
+        string quadrant = GetQuadrantDescription(targetCell);
+        if (instructionsText != null)
+            instructionsText.text = $"Deliver a message to {name} in the {quadrant} of the battlefield.";
+    }
+
+    string GetQuadrantDescription(Vector2Int cell)
+    {
+        int centerX = gridWidth / 2;
+        int centerY = GridHeight / 2;
+        bool left = cell.x < centerX;
+        bool right = cell.x > centerX;
+        bool lower = cell.y < centerY;
+        bool upper = cell.y > centerY;
+        if (upper && left) return "upper-left";
+        if (upper && right) return "upper-right";
+        if (lower && left) return "lower-left";
+        if (lower && right) return "lower-right";
+        if (left) return "left";
+        if (right) return "right";
+        if (upper) return "upper";
+        if (lower) return "lower";
+        return "center";
+    }
+
+    public void CheckMessageDelivered()
+    {
+        if (currentMessageTarget == null || currentMessageTarget.gameObject == null) return;
+        if (playerController == null) return;
+
+        Vector2Int playerCell = WorldToCell(playerController.transform.position);
+        Vector2Int targetCell = WorldToCell(currentMessageTarget.transform.position);
+        int dx = Mathf.Abs(playerCell.x - targetCell.x);
+        int dy = Mathf.Abs(playerCell.y - targetCell.y);
+        if (dx + dy != 1) return;
+
+        PickNewObjective();
     }
 
     public void PlayerMoved()
@@ -490,6 +603,8 @@ public class GameController : MonoBehaviour
 
     public void SoldierDestroyed(Soldier soldier)
     {
+        if (currentMessageTarget == soldier)
+            PickNewObjective();
         spawnedSoldiers.Remove(soldier.gameObject);
         Destroy(soldier.gameObject, 0.1f);
     }

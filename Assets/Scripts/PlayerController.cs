@@ -3,13 +3,17 @@ using System.Collections;
 
 public class PlayerController : MonoBehaviour
 {
-    public int movesPerTurn = 2;
+    public int movesPerTurn = 1;
     public GameController gameController;
     public int health = 3;
     float moveDuration = 0.15f;
 
     int movesRemaining = 0;
     bool isMoving;
+    float holdRepeatDelay = 0.5f;
+    Vector3 holdMove;
+    float holdRotation;
+    float holdRepeatReadyTime = -1f;
 
     void Start()
     {
@@ -21,45 +25,60 @@ public class PlayerController : MonoBehaviour
     {
         if (isMoving) return;
 
+        bool up = Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow);
+        bool down = Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow);
+        bool left = Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow);
+        bool right = Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow);
+
+        if (!up && !down && !left && !right)
+        {
+            holdRepeatReadyTime = -1f;
+            return;
+        }
+
         Vector3 move = Vector3.zero;
         float rotation = 0f;
+        if (up) { move = new Vector3(0, 1, 0); rotation = 0f; }
+        else if (down) { move = new Vector3(0, -1, 0); rotation = 180f; }
+        else if (left) { move = new Vector3(-1, 0, 0); rotation = 90f; }
+        else if (right) { move = new Vector3(1, 0, 0); rotation = 270f; }
 
-        if (Input.GetKeyDown(KeyCode.W) || Input.GetKeyDown(KeyCode.UpArrow))
-        {
-            move = new Vector3(0, 1, 0);
-            rotation = 0f;
-        }
-        else if (Input.GetKeyDown(KeyCode.S) || Input.GetKeyDown(KeyCode.DownArrow))
-        {
-            move = new Vector3(0, -1, 0);
-            rotation = 180f;
-        }
-        else if (Input.GetKeyDown(KeyCode.A) || Input.GetKeyDown(KeyCode.LeftArrow))
-        {
-            move = new Vector3(-1, 0, 0);
-            rotation = 90f;
-        }
-        else if (Input.GetKeyDown(KeyCode.D) || Input.GetKeyDown(KeyCode.RightArrow))
-        {
-            move = new Vector3(1, 0, 0);
-            rotation = 270f;
-        }
+        if (move == Vector3.zero) return;
 
-        if (move != Vector3.zero)
-            TryMove(move, rotation);
+        bool justPressed = Input.GetKeyDown(KeyCode.W) || Input.GetKeyDown(KeyCode.UpArrow) ||
+            Input.GetKeyDown(KeyCode.S) || Input.GetKeyDown(KeyCode.DownArrow) ||
+            Input.GetKeyDown(KeyCode.A) || Input.GetKeyDown(KeyCode.LeftArrow) ||
+            Input.GetKeyDown(KeyCode.D) || Input.GetKeyDown(KeyCode.RightArrow);
+
+        if (justPressed || (holdMove == move && Time.time >= holdRepeatReadyTime))
+        {
+            if (TryMove(move, rotation))
+            {
+                holdMove = move;
+                holdRotation = rotation;
+                holdRepeatReadyTime = Time.time + holdRepeatDelay;
+            }
+            else
+            {
+                holdRepeatReadyTime = -1f;
+            }
+        }
     }
 
-    void TryMove(Vector3 move, float rotation)
+    bool TryMove(Vector3 move, float rotation)
     {
         Vector3 target = transform.position + move;
         Vector2Int cell = gameController.WorldToCell(target);
         if (!gameController.IsValidCell(cell.x, cell.y))
-            return;
+            return false;
         if (gameController.HasSoldierAtCell(cell.x, cell.y))
-            return;
+            return false;
+        if (gameController.HasRockAtCell(cell.x, cell.y))
+            return false;
 
         transform.rotation = Quaternion.Euler(0, 0, rotation);
         StartCoroutine(MoveToCoroutine(target));
+        return true;
     }
 
     IEnumerator MoveToCoroutine(Vector3 target)
@@ -82,6 +101,7 @@ public class PlayerController : MonoBehaviour
 
         transform.position = new Vector3(target.x, target.y, z);
         isMoving = false;
+        gameController.CheckMessageDelivered();
     }
 
     void Moved()

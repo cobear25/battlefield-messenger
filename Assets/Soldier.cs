@@ -7,8 +7,15 @@ public class Soldier : MonoBehaviour
     public GameObject fireBallPrefab;
     public Vector2Int facingDirection;
     public int health = 5;
+    public GameObject messageDestinationIndicator;
 
     public bool facingRight => facingDirection.x > 0;
+
+    public void SetAsMessageTarget(bool isTarget)
+    {
+        if (messageDestinationIndicator != null)
+            messageDestinationIndicator.SetActive(isTarget);
+    }
     // Start is called once before the first execution of Update after the MonoBehaviour is created
     void Start()
     {
