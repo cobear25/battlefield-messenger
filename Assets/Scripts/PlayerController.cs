@@ -5,10 +5,23 @@ public class PlayerController : MonoBehaviour
 {
     public int movesPerTurn = 1;
     public GameController gameController;
+    public int baseMaxHealth = 3;
     public int health = 3;
     float moveDuration = 0.15f;
+    public GameObject rightShield;
+    public GameObject leftShield;
+    public GameObject backShield;
+    public GameObject rightGoldShield;
+    public GameObject leftGoldShield;
+    public GameObject backGoldShield;
+    public GameObject rightSpear;
+    public GameObject leftSpear;
+    public GameObject rightGoldSpear;
+    public GameObject leftGoldSpear;
+    public GameObject cape;
+    public GameObject blueCape;
 
-    int movesRemaining = 0;
+    public int movesRemaining = 0;
     bool isMoving;
     float holdRepeatDelay = 0.5f;
     float repeadMovementInterval = 0.3f;
@@ -30,8 +43,13 @@ public class PlayerController : MonoBehaviour
         bool down = Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow);
         bool left = Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow);
         bool right = Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow);
+        bool diagonalAllowed = gameController.IsDiagonalMoveAllowed();
+        bool q = diagonalAllowed && Input.GetKey(KeyCode.Q);
+        bool e = diagonalAllowed && Input.GetKey(KeyCode.E);
+        bool z = diagonalAllowed && Input.GetKey(KeyCode.Z);
+        bool x = diagonalAllowed && Input.GetKey(KeyCode.X);
 
-        if (!up && !down && !left && !right)
+        if (!up && !down && !left && !right && !q && !e && !z && !x)
         {
             holdRepeatReadyTime = -1f;
             return;
@@ -43,13 +61,18 @@ public class PlayerController : MonoBehaviour
         else if (down) { move = new Vector3(0, -1, 0); rotation = 180f; }
         else if (left) { move = new Vector3(-1, 0, 0); rotation = 90f; }
         else if (right) { move = new Vector3(1, 0, 0); rotation = 270f; }
+        else if (q) { move = new Vector3(-1, 1, 0); rotation = 0f; }
+        else if (e) { move = new Vector3(1, 1, 0); rotation = 0f; }
+        else if (z) { move = new Vector3(-1, -1, 0); rotation = 180f; }
+        else if (x) { move = new Vector3(1, -1, 0); rotation = 180f; }
 
         if (move == Vector3.zero) return;
 
         bool justPressed = Input.GetKeyDown(KeyCode.W) || Input.GetKeyDown(KeyCode.UpArrow) ||
             Input.GetKeyDown(KeyCode.S) || Input.GetKeyDown(KeyCode.DownArrow) ||
             Input.GetKeyDown(KeyCode.A) || Input.GetKeyDown(KeyCode.LeftArrow) ||
-            Input.GetKeyDown(KeyCode.D) || Input.GetKeyDown(KeyCode.RightArrow);
+            Input.GetKeyDown(KeyCode.D) || Input.GetKeyDown(KeyCode.RightArrow) ||
+            (diagonalAllowed && (Input.GetKeyDown(KeyCode.Q) || Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.Z) || Input.GetKeyDown(KeyCode.X)));
 
         if (justPressed || (holdMove == move && Time.time >= holdRepeatReadyTime))
         {
@@ -118,8 +141,9 @@ public class PlayerController : MonoBehaviour
         if (movesRemaining <= 0)
         {
             gameController.PlayerMoved();
-            movesRemaining = movesPerTurn;
+            movesRemaining = gameController.GetEffectiveMovesPerTurn();
         }
+        gameController.PlayerStepped();
     }
 
     public void TakeDamage()
@@ -127,7 +151,7 @@ public class PlayerController : MonoBehaviour
         health--;
         GetComponent<SpriteRenderer>().color = Color.red;
         Invoke("ResetColor", 0.3f);
-        gameController.healthText.text = $"Health: {health}";
+        gameController.UpdateHealthDisplay();
         if (health <= 0)
             gameController.PlayerDestroyed(this);
     }
@@ -135,5 +159,96 @@ public class PlayerController : MonoBehaviour
     void ResetColor()
     {
         GetComponent<SpriteRenderer>().color = Color.white;
+    }
+
+    public void EquipBack(Pickup.PickupType type)
+    {
+        if (cape != null) cape.SetActive(false);
+        if (blueCape != null) blueCape.SetActive(false);
+        if (backShield != null) backShield.SetActive(false);
+        if (backGoldShield != null) backGoldShield.SetActive(false);
+        switch (type)
+        {
+            case Pickup.PickupType.Cape: if (cape != null) cape.SetActive(true); break;
+            case Pickup.PickupType.BlueCape: if (blueCape != null) blueCape.SetActive(true); break;
+            case Pickup.PickupType.Shield: if (backShield != null) backShield.SetActive(true); break;
+            case Pickup.PickupType.GoldShield: if (backGoldShield != null) backGoldShield.SetActive(true); break;
+        }
+    }
+
+    public void EquipHead(Pickup.PickupType type)
+    {
+    }
+
+    public void EquipLeftHand(Pickup.PickupType type)
+    {
+        if (leftShield != null) leftShield.SetActive(false);
+        if (leftGoldShield != null) leftGoldShield.SetActive(false);
+        if (leftSpear != null) leftSpear.SetActive(false);
+        if (leftGoldSpear != null) leftGoldSpear.SetActive(false);
+        switch (type)
+        {
+            case Pickup.PickupType.Shield: if (leftShield != null) leftShield.SetActive(true); break;
+            case Pickup.PickupType.GoldShield: if (leftGoldShield != null) leftGoldShield.SetActive(true); break;
+            case Pickup.PickupType.Spear: if (leftSpear != null) leftSpear.SetActive(true); break;
+            case Pickup.PickupType.GoldSpear: if (leftGoldSpear != null) leftGoldSpear.SetActive(true); break;
+        }
+    }
+
+    public void EquipRightHand(Pickup.PickupType type)
+    {
+        if (rightShield != null) rightShield.SetActive(false);
+        if (rightGoldShield != null) rightGoldShield.SetActive(false);
+        if (rightSpear != null) rightSpear.SetActive(false);
+        if (rightGoldSpear != null) rightGoldSpear.SetActive(false);
+        switch (type)
+        {
+            case Pickup.PickupType.Shield: if (rightShield != null) rightShield.SetActive(true); break;
+            case Pickup.PickupType.GoldShield: if (rightGoldShield != null) rightGoldShield.SetActive(true); break;
+            case Pickup.PickupType.Spear: if (rightSpear != null) rightSpear.SetActive(true); break;
+            case Pickup.PickupType.GoldSpear: if (rightGoldSpear != null) rightGoldSpear.SetActive(true); break;
+        }
+    }
+
+    public void EquipLeftFoot(Pickup.PickupType type)
+    {
+    }
+
+    public void EquipRightFoot(Pickup.PickupType type)
+    {
+    }
+
+    public void UnequipShieldFromBack()
+    {
+        if (backShield != null) backShield.SetActive(false);
+        if (backGoldShield != null) backGoldShield.SetActive(false);
+    }
+
+    public void UnequipShieldFromLeftHand()
+    {
+        if (leftShield != null) leftShield.SetActive(false);
+        if (leftGoldShield != null) leftGoldShield.SetActive(false);
+    }
+
+    public void UnequipShieldFromRightHand()
+    {
+        if (rightShield != null) rightShield.SetActive(false);
+        if (rightGoldShield != null) rightGoldShield.SetActive(false);
+    }
+
+    public void ResetEquipped()
+    {
+        if (rightShield != null) rightShield.SetActive(false);
+        if (leftShield != null) leftShield.SetActive(false);
+        if (backShield != null) backShield.SetActive(false);
+        if (rightGoldShield != null) rightGoldShield.SetActive(false);
+        if (leftGoldShield != null) leftGoldShield.SetActive(false);
+        if (backGoldShield != null) backGoldShield.SetActive(false);
+        if (rightSpear != null) rightSpear.SetActive(false);
+        if (leftSpear != null) leftSpear.SetActive(false);
+        if (rightGoldSpear != null) rightGoldSpear.SetActive(false);
+        if (leftGoldSpear != null) leftGoldSpear.SetActive(false);
+        if (cape != null) cape.SetActive(false);
+        if (blueCape != null) blueCape.SetActive(false);
     }
 }

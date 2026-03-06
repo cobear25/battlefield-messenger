@@ -12,6 +12,8 @@ public class GameController : MonoBehaviour
     public PlayerController playerController;
     public GameObject soldierPrefab;
     public GameObject rockPrefab;
+    [Header("Random map projectiles (e.g. assign arrow/fireball prefabs)")]
+    public GameObject[] projectilePrefabs;
     [Header("Pickups - assign prefab per type (sprite set on prefab)")]
     public GameObject[] commonPickupPrefabs;
     public GameObject[] rarePickupPrefabs;
@@ -28,12 +30,16 @@ public class GameController : MonoBehaviour
     public Image leftFootImage;
     public Image rightFootImage;
     public Transform moveControls;
+    public Transform diagonalMoveControls;
+    public TMP_Text stepsRemainingText;
     int messagesDeliveredCount = 0;
     float cellSize = 1f;
 
     GameObject pendingPickup;
     bool awaitingPlacementInput;
     bool hasBack, hasLeftHand, hasRightHand, hasHead, hasLeftFoot, hasRightFoot;
+    Pickup.PickupType? equippedBack, equippedLeftHand, equippedRightHand, equippedHead, equippedLeftFoot, equippedRightFoot;
+    int? backShieldDurability, leftHandShieldDurability, rightHandShieldDurability;
 
     static readonly string[] SoldierNames = {
         "Captain Garfield", "Sergeant Webb", "Lieutenant Moss", "Corporal Hale", "Major Shaw",
@@ -360,6 +366,9 @@ public class GameController : MonoBehaviour
             if (r != null) Destroy(r);
         foreach (var p in spawnedPickups)
             if (p != null) Destroy(p);
+        foreach (var p in projectiles)
+            if (p != null && p.gameObject != null) Destroy(p.gameObject);
+        projectiles.Clear();
         spawnedSoldiers.Clear();
         spawnedRocks.Clear();
         spawnedPickups.Clear();
@@ -367,8 +376,16 @@ public class GameController : MonoBehaviour
         pendingPickup = null;
         awaitingPlacementInput = false;
         hasBack = hasLeftHand = hasRightHand = hasHead = hasLeftFoot = hasRightFoot = false;
+        equippedBack = equippedLeftHand = equippedRightHand = equippedHead = equippedLeftFoot = equippedRightFoot = null;
+        backShieldDurability = leftHandShieldDurability = rightHandShieldDurability = null;
         pickupText.text = "";
         pickupTextBackground.SetActive(false);
+        if (playerController != null) playerController.ResetEquipped();
+        if (playerController != null)
+        {
+            playerController.health = GetEffectiveMaxHealth();
+            UpdateHealthDisplay();
+        }
         islandMask = GenerateIslandMask();
         SpawnGrid();
         Vector2 start = DockCenterWorld;
@@ -377,8 +394,10 @@ public class GameController : MonoBehaviour
         AddSoldiers();
         AddRocks();
         AddPickups();
+        AddRandomProjectiles();
         PickNewObjective();
         UpdateMoveControlsPosition();
+        stepsRemainingText.text = $"Steps Remaining: 1/1";
     }
 
     void AddSoldiers()
@@ -396,6 +415,7 @@ public class GameController : MonoBehaviour
             for (int y = 0; y < GridHeight; y++)
             {
                 if (!IsValidCell(x, y)) continue;
+                if (IsDockCell(x, y)) continue;
                 if (new Vector2Int(x, y) == dockCenterCell) continue;
                 if (y < centerY - 10)
                     validBottom.Add(new Vector2Int(x, y));
@@ -511,7 +531,7 @@ public class GameController : MonoBehaviour
             }
         }
 
-        int randomCount = Random.Range(15, 26);
+        int randomCount = Random.Range(3, 6);
         for (int i = 0; i < randomCount; i++)
         {
             Vector2Int cell = new Vector2Int(Random.Range(0, gridWidth), Random.Range(0, GridHeight));
@@ -544,7 +564,75 @@ public class GameController : MonoBehaviour
         return go;
     }
 
+    void AddRandomProjectiles()
+    {
+        if (projectilePrefabs == null || projectilePrefabs.Length == 0) return;
+        Vector2Int[] directions = { Vector2Int.up, Vector2Int.down, Vector2Int.left, Vector2Int.right };
+        int toSpawn = 40;
+        for (int i = 0; i < toSpawn; i++)
+        {
+            Vector2Int cell = new Vector2Int(Random.Range(0, gridWidth), Random.Range(0, GridHeight));
+            if (!IsValidCell(cell.x, cell.y)) continue;
+            if (IsDockCell(cell.x, cell.y)) continue;
+            if (cell == dockCenterCell) continue;
+            if (HasSoldierAtCell(cell.x, cell.y)) continue;
+            GameObject prefab = projectilePrefabs[Random.Range(0, projectilePrefabs.Length)];
+            if (prefab == null) continue;
+            Vector2 world = CellToWorld(cell);
+            Vector2Int dir = directions[Random.Range(0, directions.Length)];
+            float angle = dir.x > 0 ? 0f : dir.x < 0 ? 180f : dir.y > 0 ? 90f : 270f;
+            var go = Instantiate(prefab, new Vector3(world.x, world.y, 0f), Quaternion.Euler(0, 0, angle));
+            var proj = go.GetComponent<Projectile>();
+            if (proj != null)
+            {
+                proj.moveDirection = dir;
+                proj.gameController = this;
+                projectiles.Add(proj);
+            }
+            else
+            {
+                Destroy(go);
+            }
+        }
+    }
+
     public bool AwaitingPlacementInput() => awaitingPlacementInput;
+
+    public int GetEffectiveMovesPerTurn()
+    {
+        if (playerController == null) return 1;
+        int bonus = 0;
+        if (equippedLeftFoot == Pickup.PickupType.Boot) bonus += 1;
+        if (equippedLeftFoot == Pickup.PickupType.GoldBoot) bonus += 2;
+        if (equippedRightFoot == Pickup.PickupType.Boot) bonus += 1;
+        if (equippedRightFoot == Pickup.PickupType.GoldBoot) bonus += 2;
+        if (equippedBack == Pickup.PickupType.BlueCape) bonus += 1;
+        if (equippedLeftHand == Pickup.PickupType.Wristband) bonus += 1;
+        if (equippedRightHand == Pickup.PickupType.Wristband) bonus += 1;
+        if (equippedHead == Pickup.PickupType.Headband) bonus += 1;
+        return playerController.movesPerTurn + bonus;
+    }
+
+    public int GetEffectiveMaxHealth()
+    {
+        if (playerController == null) return 3;
+        int bonus = 0;
+        if (equippedHead == Pickup.PickupType.Helm) bonus += 1;
+        if (equippedHead == Pickup.PickupType.GoldHelm) bonus += 2;
+        return playerController.baseMaxHealth + bonus;
+    }
+
+    public void UpdateHealthDisplay()
+    {
+        if (healthText != null && playerController != null)
+            healthText.text = $"Health: {playerController.health}/{GetEffectiveMaxHealth()}";
+    }
+
+    void ClampPlayerHealthToMax()
+    {
+        if (playerController != null && playerController.health > GetEffectiveMaxHealth())
+            playerController.health = GetEffectiveMaxHealth();
+    }
 
     public void CheckPickupCollected()
     {
@@ -561,6 +649,10 @@ public class GameController : MonoBehaviour
             if (!hasHead && headImage != null)
             {
                 PlaceInSlot(headImage, ref hasHead, sprite);
+                equippedHead = p.pickupType;
+                if (playerController != null) playerController.EquipHead(p.pickupType);
+                ClampPlayerHealthToMax();
+                UpdateHealthDisplay();
                 ConsumePickup(pickup);
                 return;
             }
@@ -570,6 +662,11 @@ public class GameController : MonoBehaviour
             if (!hasBack && backImage != null)
             {
                 PlaceInSlot(backImage, ref hasBack, sprite);
+                equippedBack = p.pickupType;
+                if (p.pickupType == Pickup.PickupType.Shield) backShieldDurability = 3;
+                else if (p.pickupType == Pickup.PickupType.GoldShield) backShieldDurability = 5;
+                if (playerController != null) playerController.EquipBack(p.pickupType);
+                UpdateMoveControlsPosition();
                 ConsumePickup(pickup);
                 return;
             }
@@ -579,6 +676,10 @@ public class GameController : MonoBehaviour
             if (!hasHead && headImage != null)
             {
                 PlaceInSlot(headImage, ref hasHead, sprite);
+                equippedHead = p.pickupType;
+                if (playerController != null) playerController.EquipHead(p.pickupType);
+                ClampPlayerHealthToMax();
+                UpdateHealthDisplay();
                 ConsumePickup(pickup);
                 return;
             }
@@ -651,6 +752,11 @@ public class GameController : MonoBehaviour
             if ((p.pickupType == Pickup.PickupType.Shield || p.pickupType == Pickup.PickupType.GoldShield || p.pickupType == Pickup.PickupType.Cape || p.pickupType == Pickup.PickupType.BlueCape) && backImage != null)
             {
                 PlaceInSlot(backImage, ref hasBack, sprite);
+                equippedBack = p.pickupType;
+                if (p.pickupType == Pickup.PickupType.Shield) backShieldDurability = 3;
+                else if (p.pickupType == Pickup.PickupType.GoldShield) backShieldDurability = 5;
+                if (playerController != null) playerController.EquipBack(p.pickupType);
+                UpdateMoveControlsPosition();
                 place = true;
             }
         }
@@ -658,22 +764,22 @@ public class GameController : MonoBehaviour
         {
             if (p.pickupType == Pickup.PickupType.Shield || p.pickupType == Pickup.PickupType.GoldShield || p.pickupType == Pickup.PickupType.Spear || p.pickupType == Pickup.PickupType.GoldSpear || p.pickupType == Pickup.PickupType.Compass || p.pickupType == Pickup.PickupType.Wristband)
             {
-                if (leftHandImage != null) { PlaceInSlot(leftHandImage, ref hasLeftHand, sprite); place = true; }
+                if (leftHandImage != null) { PlaceInSlot(leftHandImage, ref hasLeftHand, sprite); equippedLeftHand = p.pickupType; if (p.pickupType == Pickup.PickupType.Shield) leftHandShieldDurability = 3; else if (p.pickupType == Pickup.PickupType.GoldShield) leftHandShieldDurability = 5; if (playerController != null) playerController.EquipLeftHand(p.pickupType); place = true; }
             }
             else if (p.pickupType == Pickup.PickupType.Boot || p.pickupType == Pickup.PickupType.GoldBoot)
             {
-                if (leftFootImage != null) { PlaceInSlot(leftFootImage, ref hasLeftFoot, sprite); place = true; }
+                if (leftFootImage != null) { PlaceInSlot(leftFootImage, ref hasLeftFoot, sprite); equippedLeftFoot = p.pickupType; if (playerController != null) playerController.EquipLeftFoot(p.pickupType); place = true; }
             }
         }
         else if (Input.GetKeyDown(KeyCode.R))
         {
             if (p.pickupType == Pickup.PickupType.Shield || p.pickupType == Pickup.PickupType.GoldShield || p.pickupType == Pickup.PickupType.Spear || p.pickupType == Pickup.PickupType.GoldSpear || p.pickupType == Pickup.PickupType.Compass || p.pickupType == Pickup.PickupType.Wristband)
             {
-                if (rightHandImage != null) { PlaceInSlot(rightHandImage, ref hasRightHand, sprite); place = true; }
+                if (rightHandImage != null) { PlaceInSlot(rightHandImage, ref hasRightHand, sprite); equippedRightHand = p.pickupType; if (p.pickupType == Pickup.PickupType.Shield) rightHandShieldDurability = 3; else if (p.pickupType == Pickup.PickupType.GoldShield) rightHandShieldDurability = 5; if (playerController != null) playerController.EquipRightHand(p.pickupType); place = true; }
             }
             else if (p.pickupType == Pickup.PickupType.Boot || p.pickupType == Pickup.PickupType.GoldBoot)
             {
-                if (rightFootImage != null) { PlaceInSlot(rightFootImage, ref hasRightFoot, sprite); place = true; }
+                if (rightFootImage != null) { PlaceInSlot(rightFootImage, ref hasRightFoot, sprite); equippedRightFoot = p.pickupType; if (playerController != null) playerController.EquipRightFoot(p.pickupType); place = true; }
             }
         }
         else if (Input.GetKeyDown(KeyCode.H))
@@ -681,6 +787,10 @@ public class GameController : MonoBehaviour
             if ((p.pickupType == Pickup.PickupType.Helm || p.pickupType == Pickup.PickupType.GoldHelm || p.pickupType == Pickup.PickupType.Headband) && headImage != null)
             {
                 PlaceInSlot(headImage, ref hasHead, sprite);
+                equippedHead = p.pickupType;
+                if (playerController != null) playerController.EquipHead(p.pickupType);
+                ClampPlayerHealthToMax();
+                UpdateHealthDisplay();
                 place = true;
             }
         }
@@ -845,12 +955,27 @@ public class GameController : MonoBehaviour
             if (s != null)
                 s.GetComponent<Soldier>().TurnPassed();
         }
+    }
+
+    public void PlayerStepped()
+    {
+        stepsRemainingText.text = $"Steps Remaining: {playerController.movesRemaining}/{GetEffectiveMovesPerTurn()}";
         Invoke("UpdateMoveControlsPosition", 0.3f);
+    }
+
+    public bool IsDiagonalMoveAllowed()
+    {
+        return equippedBack == Pickup.PickupType.Cape;
     }
 
     void UpdateMoveControlsPosition()
     {
-        moveControls.position = playerController.transform.position;
+        if (moveControls != null) moveControls.position = playerController.transform.position;
+        if (diagonalMoveControls != null)
+        {
+            diagonalMoveControls.position = playerController.transform.position;
+            diagonalMoveControls.gameObject.SetActive(IsDiagonalMoveAllowed());
+        }
     }
 
     public void ProjectileFinishedMove(Projectile projectile)
@@ -867,6 +992,66 @@ public class GameController : MonoBehaviour
     bool IsOutOfBounds(Vector2Int cell)
     {
         return cell.x < 0 || cell.x >= gridWidth || cell.y < 0 || cell.y >= GridHeight;
+    }
+
+    Vector2Int GetPlayerFacing()
+    {
+        if (playerController == null) return Vector2Int.up;
+        float z = playerController.transform.eulerAngles.z;
+        if (z >= 315f || z < 45f) return new Vector2Int(0, 1);
+        if (z >= 45f && z < 135f) return new Vector2Int(-1, 0);
+        if (z >= 135f && z < 225f) return new Vector2Int(0, -1);
+        return new Vector2Int(1, 0);
+    }
+
+    bool TryBlockWithShield(Projectile p)
+    {
+        Vector2Int hitDir = p.moveDirection;
+        Vector2Int behind = new Vector2Int(-GetPlayerFacing().x, -GetPlayerFacing().y);
+
+        if (backShieldDurability.HasValue && hitDir == behind)
+        {
+            backShieldDurability = backShieldDurability.Value - 1;
+            if (backShieldDurability.Value <= 0)
+            {
+                backShieldDurability = null;
+                hasBack = false;
+                equippedBack = null;
+                if (backImage != null) { backImage.sprite = null; backImage.enabled = false; }
+                if (playerController != null) playerController.UnequipShieldFromBack();
+                if (instructionsText != null) instructionsText.text = "Oh no! Your shield broke!";
+            }
+            return true;
+        }
+        if (leftHandShieldDurability.HasValue && hitDir == Vector2Int.left)
+        {
+            leftHandShieldDurability = leftHandShieldDurability.Value - 1;
+            if (leftHandShieldDurability.Value <= 0)
+            {
+                leftHandShieldDurability = null;
+                hasLeftHand = false;
+                equippedLeftHand = null;
+                if (leftHandImage != null) { leftHandImage.sprite = null; leftHandImage.enabled = false; }
+                if (playerController != null) playerController.UnequipShieldFromLeftHand();
+                if (instructionsText != null) instructionsText.text = "Oh no! Your shield broke!";
+            }
+            return true;
+        }
+        if (rightHandShieldDurability.HasValue && hitDir == Vector2Int.right)
+        {
+            rightHandShieldDurability = rightHandShieldDurability.Value - 1;
+            if (rightHandShieldDurability.Value <= 0)
+            {
+                rightHandShieldDurability = null;
+                hasRightHand = false;
+                equippedRightHand = null;
+                if (rightHandImage != null) { rightHandImage.sprite = null; rightHandImage.enabled = false; }
+                if (playerController != null) playerController.UnequipShieldFromRightHand();
+                if (instructionsText != null) instructionsText.text = "Oh no! Your shield broke!";
+            }
+            return true;
+        }
+        return false;
     }
 
     void ResolveCellCollisions()
@@ -891,15 +1076,17 @@ public class GameController : MonoBehaviour
 
             if (playerController != null)
             {
-                if (cell == playerCell)
+                bool playerHit = (cell == playerCell) ||
+                    (p.fromCell == playerCell && p.cellPosition == playerFromCell) || (p.fromCell == playerFromCell && p.cellPosition == playerCell);
+                if (playerHit)
                 {
-                    playerController.TakeDamage();
-                    toDestroy.Add(p);
-                }
-                else if ((p.fromCell == playerCell && p.cellPosition == playerFromCell) || (p.fromCell == playerFromCell && p.cellPosition == playerCell))
-                {
-                    playerController.TakeDamage();
-                    toDestroy.Add(p);
+                    if (TryBlockWithShield(p))
+                        toDestroy.Add(p);
+                    else
+                    {
+                        playerController.TakeDamage();
+                        toDestroy.Add(p);
+                    }
                 }
             }
 

@@ -56,7 +56,14 @@ public class Soldier : MonoBehaviour
     public void TakeDamage()
     {
         health--;
+        GetComponent<SpriteRenderer>().color = Color.red;
+        Invoke("ResetColor", 0.3f);
         if (health <= 0)
             gameController.SoldierDestroyed(this);
+    }
+
+    void ResetColor()
+    {
+        GetComponent<SpriteRenderer>().color = Color.white;
     }
 }
