@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.UI;
 using System.Collections.Generic;
 using TMPro;
 
@@ -11,13 +12,28 @@ public class GameController : MonoBehaviour
     public PlayerController playerController;
     public GameObject soldierPrefab;
     public GameObject rockPrefab;
+    [Header("Pickups - assign prefab per type (sprite set on prefab)")]
+    public GameObject[] commonPickupPrefabs;
+    public GameObject[] rarePickupPrefabs;
     public Sprite[] soldierSprites;
     public TMP_Text instructionsText;
     public TMP_Text messagesDeliveredText;
     public TMP_Text healthText;
+    public TMP_Text pickupText;
+    public GameObject pickupTextBackground;
+    public Image headImage;
+    public Image backImage;
+    public Image leftHandImage;
+    public Image rightHandImage;
+    public Image leftFootImage;
+    public Image rightFootImage;
     public Transform moveControls;
     int messagesDeliveredCount = 0;
     float cellSize = 1f;
+
+    GameObject pendingPickup;
+    bool awaitingPlacementInput;
+    bool hasBack, hasLeftHand, hasRightHand, hasHead, hasLeftFoot, hasRightFoot;
 
     static readonly string[] SoldierNames = {
         "Captain Garfield", "Sergeant Webb", "Lieutenant Moss", "Corporal Hale", "Major Shaw",
@@ -52,6 +68,8 @@ public class GameController : MonoBehaviour
     private Vector2Int dockCenterCell;
     private List<GameObject> spawnedSoldiers = new List<GameObject>();
     private List<GameObject> spawnedRocks = new List<GameObject>();
+    private List<GameObject> spawnedPickups = new List<GameObject>();
+    private List<GameObject> dockStarterPickups = new List<GameObject>();
     public List<Projectile> projectiles = new List<Projectile>();
     int projectilesMovingCount;
     int projectilesFinishedCount;
@@ -100,7 +118,7 @@ public class GameController : MonoBehaviour
         int dockCenterX = gridWidth / 2;
         KeepOnlyConnectedToDock(mask, dockCenterX, islandCenterYCell);
 
-        dockCenterCell = new Vector2Int(dockCenterX, DockStartY + dockHeight / 2);
+        dockCenterCell = new Vector2Int(dockCenterX, DockStartY);
         return mask;
     }
 
@@ -184,6 +202,22 @@ public class GameController : MonoBehaviour
             if (c.x == x && c.y == y) return true;
         }
         return false;
+    }
+
+    public bool HasPickupAtCell(int x, int y)
+    {
+        return GetPickupAtCell(x, y) != null;
+    }
+
+    public GameObject GetPickupAtCell(int x, int y)
+    {
+        spawnedPickups.RemoveAll(p => p == null);
+        foreach (var p in spawnedPickups)
+        {
+            Vector2Int c = WorldToCell(p.transform.position);
+            if (c.x == x && c.y == y) return p;
+        }
+        return null;
     }
 
     private bool IsEdgeCell(int x, int y)
@@ -324,8 +358,17 @@ public class GameController : MonoBehaviour
             if (s != null) Destroy(s);
         foreach (var r in spawnedRocks)
             if (r != null) Destroy(r);
+        foreach (var p in spawnedPickups)
+            if (p != null) Destroy(p);
         spawnedSoldiers.Clear();
         spawnedRocks.Clear();
+        spawnedPickups.Clear();
+        dockStarterPickups.Clear();
+        pendingPickup = null;
+        awaitingPlacementInput = false;
+        hasBack = hasLeftHand = hasRightHand = hasHead = hasLeftFoot = hasRightFoot = false;
+        pickupText.text = "";
+        pickupTextBackground.SetActive(false);
         islandMask = GenerateIslandMask();
         SpawnGrid();
         Vector2 start = DockCenterWorld;
@@ -333,6 +376,7 @@ public class GameController : MonoBehaviour
         playerFromCell = WorldToCell(playerController.transform.position);
         AddSoldiers();
         AddRocks();
+        AddPickups();
         PickNewObjective();
         UpdateMoveControlsPosition();
     }
@@ -433,6 +477,290 @@ public class GameController : MonoBehaviour
         Vector2 world = CellToWorld(cell);
         var go = Instantiate(rockPrefab, new Vector3(world.x, world.y, 0f), Quaternion.identity);
         spawnedRocks.Add(go);
+    }
+
+    void AddPickups()
+    {
+        int dockCenterX = gridWidth / 2;
+        int pickupRowY = DockStartY + 3;
+        if (commonPickupPrefabs != null && commonPickupPrefabs.Length >= 3)
+        {
+            var indices = new List<int>();
+            for (int i = 0; i < commonPickupPrefabs.Length; i++) indices.Add(i);
+            for (int i = indices.Count - 1; i > 0; i--)
+            {
+                int j = Random.Range(0, i + 1);
+                int t = indices[i]; indices[i] = indices[j]; indices[j] = t;
+            }
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                GameObject prefab = commonPickupPrefabs[indices[dx + 1]];
+                if (prefab != null)
+                {
+                    var go = SpawnPickupWithPrefab(new Vector2Int(dockCenterX + dx, pickupRowY), prefab);
+                    if (go != null) dockStarterPickups.Add(go);
+                }
+            }
+        }
+        else
+        {
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                var go = SpawnPickupAtCell(new Vector2Int(dockCenterX + dx, pickupRowY), false);
+                if (go != null) dockStarterPickups.Add(go);
+            }
+        }
+
+        int randomCount = Random.Range(15, 26);
+        for (int i = 0; i < randomCount; i++)
+        {
+            Vector2Int cell = new Vector2Int(Random.Range(0, gridWidth), Random.Range(0, GridHeight));
+            if (!IsValidCell(cell.x, cell.y)) continue;
+            if (IsDockCell(cell.x, cell.y)) continue;
+            if (cell == dockCenterCell) continue;
+            if (HasSoldierAtCell(cell.x, cell.y)) continue;
+            if (HasRockAtCell(cell.x, cell.y)) continue;
+            if (HasPickupAtCell(cell.x, cell.y)) continue;
+            bool isRare = Random.value < 0.2f;
+            SpawnPickupAtCell(cell, isRare);
+        }
+    }
+
+    public GameObject SpawnPickupAtCell(Vector2Int cell, bool isRare)
+    {
+        GameObject[] prefabs = isRare ? rarePickupPrefabs : commonPickupPrefabs;
+        if (prefabs == null || prefabs.Length == 0) return null;
+        GameObject prefab = prefabs[Random.Range(0, prefabs.Length)];
+        if (prefab == null) return null;
+        return SpawnPickupWithPrefab(cell, prefab);
+    }
+
+    GameObject SpawnPickupWithPrefab(Vector2Int cell, GameObject prefab)
+    {
+        if (prefab == null) return null;
+        Vector2 world = CellToWorld(cell);
+        var go = Instantiate(prefab, new Vector3(world.x, world.y, 0f), Quaternion.identity);
+        spawnedPickups.Add(go);
+        return go;
+    }
+
+    public bool AwaitingPlacementInput() => awaitingPlacementInput;
+
+    public void CheckPickupCollected()
+    {
+        if (playerController == null || awaitingPlacementInput) return;
+        Vector2Int playerCell = WorldToCell(playerController.transform.position);
+        GameObject pickup = GetPickupAtCell(playerCell.x, playerCell.y);
+        if (pickup == null) return;
+        var p = pickup.GetComponent<Pickup>();
+        if (p == null) return;
+        Sprite sprite = pickup.GetComponent<SpriteRenderer>()?.sprite;
+
+        if (p.pickupType == Pickup.PickupType.Helm || p.pickupType == Pickup.PickupType.GoldHelm)
+        {
+            if (!hasHead && headImage != null)
+            {
+                PlaceInSlot(headImage, ref hasHead, sprite);
+                ConsumePickup(pickup);
+                return;
+            }
+        }
+        else if (p.pickupType == Pickup.PickupType.Cape || p.pickupType == Pickup.PickupType.BlueCape)
+        {
+            if (!hasBack && backImage != null)
+            {
+                PlaceInSlot(backImage, ref hasBack, sprite);
+                ConsumePickup(pickup);
+                return;
+            }
+        }
+        else if (p.pickupType == Pickup.PickupType.Headband)
+        {
+            if (!hasHead && headImage != null)
+            {
+                PlaceInSlot(headImage, ref hasHead, sprite);
+                ConsumePickup(pickup);
+                return;
+            }
+        }
+
+        pendingPickup = pickup;
+        awaitingPlacementInput = true;
+        string prompt = GetPlacementPrompt(p.pickupType);
+        pickupText.text = prompt;
+        pickupTextBackground.SetActive(true);
+    }
+
+    string GetPlacementPrompt(Pickup.PickupType type)
+    {
+        string none = " (N)one";
+        switch (type)
+        {
+            case Pickup.PickupType.Shield:
+            case Pickup.PickupType.GoldShield:
+                bool showNoneShield = hasBack || hasLeftHand || hasRightHand;
+                return "Place shield on (B)ack, (L)eft Hand, or (R)ight Hand?" + (showNoneShield ? none : "");
+            case Pickup.PickupType.Spear:
+            case Pickup.PickupType.GoldSpear:
+                bool showNoneSpear = hasLeftHand || hasRightHand;
+                return "Place spear in (L)eft Hand or (R)ight Hand?" + (showNoneSpear ? none : "");
+            case Pickup.PickupType.Cape:
+                return "Place cape on (B)ack?" + (hasBack ? none : "");
+            case Pickup.PickupType.Helm:
+            case Pickup.PickupType.GoldHelm:
+                return "Place helm on (H)ead?" + (hasHead ? none : "");
+            case Pickup.PickupType.Boot:
+            case Pickup.PickupType.GoldBoot:
+                bool showNoneBoot = hasLeftFoot || hasRightFoot;
+                return "Place boot on (L)eft Foot or (R)ight Foot?" + (showNoneBoot ? none : "");
+            case Pickup.PickupType.Compass:
+                bool showNoneCompass = hasLeftHand || hasRightHand;
+                return "Place compass in (L)eft Hand or (R)ight Hand?" + (showNoneCompass ? none : "");
+            case Pickup.PickupType.Headband:
+                return "Place headband on (H)ead?" + (hasHead ? none : "");
+            case Pickup.PickupType.Wristband:
+                bool showNoneWristband = hasLeftHand || hasRightHand;
+                return "Place wristband on (L)eft Hand or (R)ight Hand?" + (showNoneWristband ? none : "");
+            case Pickup.PickupType.BlueCape:
+                return "Place blue cape on (B)ack?" + (hasBack ? none : "");
+            default:
+                return "";
+        }
+    }
+
+    void Update()
+    {
+        if (!awaitingPlacementInput || pendingPickup == null) return;
+        var p = pendingPickup.GetComponent<Pickup>();
+        if (p == null) return;
+        Sprite sprite = null;
+        var sr = pendingPickup.GetComponent<SpriteRenderer>();
+        if (sr != null) sprite = sr.sprite;
+
+        bool place = false;
+        if (Input.GetKeyDown(KeyCode.N))
+        {
+            if (ShowNoneOption(p.pickupType))
+            {
+                ClearPlacementPrompt();
+                return;
+            }
+        }
+        else if (Input.GetKeyDown(KeyCode.B))
+        {
+            if ((p.pickupType == Pickup.PickupType.Shield || p.pickupType == Pickup.PickupType.GoldShield || p.pickupType == Pickup.PickupType.Cape || p.pickupType == Pickup.PickupType.BlueCape) && backImage != null)
+            {
+                PlaceInSlot(backImage, ref hasBack, sprite);
+                place = true;
+            }
+        }
+        else if (Input.GetKeyDown(KeyCode.L))
+        {
+            if (p.pickupType == Pickup.PickupType.Shield || p.pickupType == Pickup.PickupType.GoldShield || p.pickupType == Pickup.PickupType.Spear || p.pickupType == Pickup.PickupType.GoldSpear || p.pickupType == Pickup.PickupType.Compass || p.pickupType == Pickup.PickupType.Wristband)
+            {
+                if (leftHandImage != null) { PlaceInSlot(leftHandImage, ref hasLeftHand, sprite); place = true; }
+            }
+            else if (p.pickupType == Pickup.PickupType.Boot || p.pickupType == Pickup.PickupType.GoldBoot)
+            {
+                if (leftFootImage != null) { PlaceInSlot(leftFootImage, ref hasLeftFoot, sprite); place = true; }
+            }
+        }
+        else if (Input.GetKeyDown(KeyCode.R))
+        {
+            if (p.pickupType == Pickup.PickupType.Shield || p.pickupType == Pickup.PickupType.GoldShield || p.pickupType == Pickup.PickupType.Spear || p.pickupType == Pickup.PickupType.GoldSpear || p.pickupType == Pickup.PickupType.Compass || p.pickupType == Pickup.PickupType.Wristband)
+            {
+                if (rightHandImage != null) { PlaceInSlot(rightHandImage, ref hasRightHand, sprite); place = true; }
+            }
+            else if (p.pickupType == Pickup.PickupType.Boot || p.pickupType == Pickup.PickupType.GoldBoot)
+            {
+                if (rightFootImage != null) { PlaceInSlot(rightFootImage, ref hasRightFoot, sprite); place = true; }
+            }
+        }
+        else if (Input.GetKeyDown(KeyCode.H))
+        {
+            if ((p.pickupType == Pickup.PickupType.Helm || p.pickupType == Pickup.PickupType.GoldHelm || p.pickupType == Pickup.PickupType.Headband) && headImage != null)
+            {
+                PlaceInSlot(headImage, ref hasHead, sprite);
+                place = true;
+            }
+        }
+
+        if (place)
+        {
+            ConsumePickup();
+            ClearPlacementPrompt();
+        }
+    }
+
+    bool ShowNoneOption(Pickup.PickupType type)
+    {
+        switch (type)
+        {
+            case Pickup.PickupType.Shield:
+            case Pickup.PickupType.GoldShield:
+                return hasBack || hasLeftHand || hasRightHand;
+            case Pickup.PickupType.Spear:
+            case Pickup.PickupType.GoldSpear:
+                return hasLeftHand || hasRightHand;
+            case Pickup.PickupType.Cape:
+                return hasBack;
+            case Pickup.PickupType.Helm:
+            case Pickup.PickupType.GoldHelm:
+                return hasHead;
+            case Pickup.PickupType.Boot:
+            case Pickup.PickupType.GoldBoot:
+                return hasLeftFoot || hasRightFoot;
+            case Pickup.PickupType.Compass:
+            case Pickup.PickupType.Wristband:
+                return hasLeftHand || hasRightHand;
+            case Pickup.PickupType.Headband:
+                return hasHead;
+            case Pickup.PickupType.BlueCape:
+                return hasBack;
+            default:
+                return false;
+        }
+    }
+
+    void PlaceInSlot(Image slotImage, ref bool slotFlag, Sprite sprite)
+    {
+        if (slotImage != null && sprite != null)
+        {
+            slotImage.sprite = sprite;
+            slotImage.enabled = true;
+            slotImage.color = Color.white;
+        }
+        slotFlag = true;
+    }
+
+    void ConsumePickup(GameObject pickupToConsume = null)
+    {
+        GameObject toConsume = pickupToConsume != null ? pickupToConsume : pendingPickup;
+        if (toConsume == null) return;
+        spawnedPickups.Remove(toConsume);
+        bool wasDockStarter = dockStarterPickups.Contains(toConsume);
+        Destroy(toConsume);
+        if (wasDockStarter)
+        {
+            foreach (var other in dockStarterPickups)
+            {
+                if (other != null)
+                {
+                    spawnedPickups.Remove(other);
+                    Destroy(other);
+                }
+            }
+            dockStarterPickups.Clear();
+        }
+        pendingPickup = null;
+    }
+
+    void ClearPlacementPrompt()
+    {
+        awaitingPlacementInput = false;
+        pendingPickup = null;
+        pickupText.text = "";
+        pickupTextBackground.SetActive(false);
     }
 
     void SpawnSoldier(Vector2Int cell, Vector2Int facing, float rotationZ, int spriteIndex)
@@ -617,8 +945,11 @@ public class GameController : MonoBehaviour
     {
         if (currentMessageTarget == soldier)
             PickNewObjective();
+        Vector2Int cell = WorldToCell(soldier.transform.position);
         spawnedSoldiers.Remove(soldier.gameObject);
         Destroy(soldier.gameObject, 0.1f);
+        if (Random.value < 0.25f && (commonPickupPrefabs != null && commonPickupPrefabs.Length > 0 || rarePickupPrefabs != null && rarePickupPrefabs.Length > 0))
+            SpawnPickupAtCell(cell, Random.value < 0.2f);
     }
 
     public void ProjectileHit(Projectile projectile)

@@ -11,6 +11,7 @@ public class PlayerController : MonoBehaviour
     int movesRemaining = 0;
     bool isMoving;
     float holdRepeatDelay = 0.5f;
+    float repeadMovementInterval = 0.3f;
     Vector3 holdMove;
     float holdRotation;
     float holdRepeatReadyTime = -1f;
@@ -57,6 +58,10 @@ public class PlayerController : MonoBehaviour
                 holdMove = move;
                 holdRotation = rotation;
                 holdRepeatReadyTime = Time.time + holdRepeatDelay;
+                if (!justPressed)
+                {
+                    holdRepeatReadyTime = Time.time + repeadMovementInterval;
+                }
             }
             else
             {
@@ -67,6 +72,8 @@ public class PlayerController : MonoBehaviour
 
     bool TryMove(Vector3 move, float rotation)
     {
+        if (gameController.AwaitingPlacementInput())
+            return false;
         Vector3 target = transform.position + move;
         Vector2Int cell = gameController.WorldToCell(target);
         if (!gameController.IsValidCell(cell.x, cell.y))
@@ -102,6 +109,7 @@ public class PlayerController : MonoBehaviour
         transform.position = new Vector3(target.x, target.y, z);
         isMoving = false;
         gameController.CheckMessageDelivered();
+        gameController.CheckPickupCollected();
     }
 
     void Moved()
