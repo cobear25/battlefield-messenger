@@ -102,7 +102,17 @@ public class PlayerController : MonoBehaviour
         if (!gameController.IsValidCell(cell.x, cell.y))
             return false;
         if (gameController.HasSoldierAtCell(cell.x, cell.y))
-            return false;
+        {
+            var (attacked, soldierDied) = gameController.TryPlayerAttackSoldier(cell);
+            if (!attacked)
+                return false;
+            if (!soldierDied)
+            {
+                Moved();
+                gameController.PlayerStepped();
+                return true;
+            }
+        }
         if (gameController.HasRockAtCell(cell.x, cell.y))
             return false;
 

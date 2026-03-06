@@ -53,13 +53,20 @@ public class Soldier : MonoBehaviour
         gameController.projectiles.Add(proj);
     }
 
-    public void TakeDamage()
+    public bool TakeDamage(int amount = 1)
     {
-        health--;
+        int healthBefore = health;
+        health -= amount;
+        Debug.Log($"[Soldier] TakeDamage: amount={amount}, health {healthBefore} -> {health}");
         GetComponent<SpriteRenderer>().color = Color.red;
         Invoke("ResetColor", 0.3f);
         if (health <= 0)
+        {
+            Debug.Log($"[Soldier] Died (health <= 0)");
             gameController.SoldierDestroyed(this);
+            return true;
+        }
+        return false;
     }
 
     void ResetColor()

@@ -402,7 +402,7 @@ public class GameController : MonoBehaviour
 
     void AddSoldiers()
     {
-        int soldiersToAdd = Random.Range(12, 20);
+        int soldiersToAdd = Random.Range(15, 30);
         int centerX = gridWidth / 2;
         int centerY = GridHeight / 2;
 
@@ -966,6 +966,27 @@ public class GameController : MonoBehaviour
     public bool IsDiagonalMoveAllowed()
     {
         return equippedBack == Pickup.PickupType.Cape;
+    }
+
+    public int GetSpearDamage()
+    {
+        int damage = 0;
+        if (equippedLeftHand == Pickup.PickupType.Spear) damage += 1;
+        if (equippedLeftHand == Pickup.PickupType.GoldSpear) damage += 2;
+        if (equippedRightHand == Pickup.PickupType.Spear) damage += 1;
+        if (equippedRightHand == Pickup.PickupType.GoldSpear) damage += 2;
+        return damage;
+    }
+
+    public (bool attacked, bool soldierDied) TryPlayerAttackSoldier(Vector2Int cell)
+    {
+        Soldier s = GetSoldierAtCell(cell);
+        if (s == null) return (false, false);
+        int damage = GetSpearDamage();
+        Debug.Log($"[GameController] TryPlayerAttackSoldier: spear damage={damage}, soldier health before={s.health}");
+        if (damage <= 0) return (false, false);
+        bool died = s.TakeDamage(damage);
+        return (true, died);
     }
 
     void UpdateMoveControlsPosition()
