@@ -95,6 +95,8 @@ public class PlayerController : MonoBehaviour
 
     bool TryMove(Vector3 move, float rotation)
     {
+        if (gameController.gameOver)
+            return false;
         if (gameController.AwaitingPlacementInput())
             return false;
         Vector3 target = transform.position + move;

@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using System.Collections.Generic;
 using TMPro;
@@ -32,6 +33,8 @@ public class GameController : MonoBehaviour
     public Transform moveControls;
     public Transform diagonalMoveControls;
     public TMP_Text stepsRemainingText;
+    public Transform compassArrow;
+    public GameObject gameOverScreen;
     int messagesDeliveredCount = 0;
     float cellSize = 1f;
 
@@ -402,7 +405,7 @@ public class GameController : MonoBehaviour
 
     void AddSoldiers()
     {
-        int soldiersToAdd = Random.Range(15, 30);
+        int soldiersToAdd = Random.Range(20, 40);
         int centerX = gridWidth / 2;
         int centerY = GridHeight / 2;
 
@@ -731,6 +734,7 @@ public class GameController : MonoBehaviour
 
     void Update()
     {
+        UpdateCompassArrow();
         if (!awaitingPlacementInput || pendingPickup == null) return;
         var p = pendingPickup.GetComponent<Pickup>();
         if (p == null) return;
@@ -968,6 +972,27 @@ public class GameController : MonoBehaviour
         return equippedBack == Pickup.PickupType.Cape;
     }
 
+    bool HasCompass()
+    {
+        return equippedLeftHand == Pickup.PickupType.Compass || equippedRightHand == Pickup.PickupType.Compass;
+    }
+
+    void UpdateCompassArrow()
+    {
+        if (compassArrow == null) return;
+        bool show = HasCompass();
+        compassArrow.gameObject.SetActive(show);
+        if (!show) return;
+        if (playerController == null || currentMessageTarget == null || currentMessageTarget.gameObject == null)
+            return;
+        Vector2 playerPos = playerController.transform.position;
+        Vector2 targetPos = currentMessageTarget.transform.position;
+        Vector2 dir = (targetPos - playerPos).normalized;
+        if (dir.sqrMagnitude < 0.001f) return;
+        float angle = Mathf.Atan2(-dir.x, dir.y) * Mathf.Rad2Deg;
+        compassArrow.rotation = Quaternion.Euler(0f, 0f, angle);
+    }
+
     public int GetSpearDamage()
     {
         int damage = 0;
@@ -1172,8 +1197,19 @@ public class GameController : MonoBehaviour
         GameOver();
     }
 
+    public bool gameOver = false;
     void GameOver()
     {
-        Debug.Log("Game Over");
+        gameOver = true;
+        gameOverScreen.SetActive(true);
+        messagesDeliveredText.text = $"Messages Delivered: {messagesDeliveredCount}";
+        instructionsText.text = $"You died, maybe the next messenger won't get shot.";
+        pickupText.text = "";
+        pickupTextBackground.SetActive(false);
+    }
+
+    public void PlayAgain()
+    {
+        SceneManager.LoadScene(SceneManager.GetActiveScene().name);
     }
 }
