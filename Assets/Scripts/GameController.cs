@@ -13,6 +13,10 @@ public class GameController : MonoBehaviour
     public GameObject rockPrefab;
     public Sprite[] soldierSprites;
     public TMP_Text instructionsText;
+    public TMP_Text messagesDeliveredText;
+    public TMP_Text healthText;
+    public Transform moveControls;
+    int messagesDeliveredCount = 0;
     float cellSize = 1f;
 
     static readonly string[] SoldierNames = {
@@ -330,11 +334,12 @@ public class GameController : MonoBehaviour
         AddSoldiers();
         AddRocks();
         PickNewObjective();
+        UpdateMoveControlsPosition();
     }
 
     void AddSoldiers()
     {
-        int soldiersToAdd = Random.Range(8, 15);
+        int soldiersToAdd = Random.Range(12, 20);
         int centerX = gridWidth / 2;
         int centerY = GridHeight / 2;
 
@@ -410,7 +415,7 @@ public class GameController : MonoBehaviour
 
     void AddRocks()
     {
-        int rocksToAdd = Random.Range(20, 50);
+        int rocksToAdd = Random.Range(50, 100);
         for (int i = 0; i < rocksToAdd; i++)
         {
             Vector2Int cell = new Vector2Int(Random.Range(0, gridWidth), Random.Range(0, GridHeight));
@@ -475,14 +480,14 @@ public class GameController : MonoBehaviour
         bool right = cell.x > centerX;
         bool lower = cell.y < centerY;
         bool upper = cell.y > centerY;
-        if (upper && left) return "upper-left";
-        if (upper && right) return "upper-right";
-        if (lower && left) return "lower-left";
-        if (lower && right) return "lower-right";
-        if (left) return "left";
-        if (right) return "right";
-        if (upper) return "upper";
-        if (lower) return "lower";
+        if (upper && left) return "north-west";
+        if (upper && right) return "north-east";
+        if (lower && left) return "south-west";
+        if (lower && right) return "south-east";
+        if (left) return "west";
+        if (right) return "east";
+        if (upper) return "north";
+        if (lower) return "south";
         return "center";
     }
 
@@ -496,7 +501,8 @@ public class GameController : MonoBehaviour
         int dx = Mathf.Abs(playerCell.x - targetCell.x);
         int dy = Mathf.Abs(playerCell.y - targetCell.y);
         if (dx + dy != 1) return;
-
+        messagesDeliveredCount++;
+        messagesDeliveredText.text = $"Messages Delivered: {messagesDeliveredCount}";
         PickNewObjective();
     }
 
@@ -511,6 +517,12 @@ public class GameController : MonoBehaviour
             if (s != null)
                 s.GetComponent<Soldier>().TurnPassed();
         }
+        Invoke("UpdateMoveControlsPosition", 0.3f);
+    }
+
+    void UpdateMoveControlsPosition()
+    {
+        moveControls.position = playerController.transform.position;
     }
 
     public void ProjectileFinishedMove(Projectile projectile)

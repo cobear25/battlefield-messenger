@@ -117,7 +117,15 @@ public class PlayerController : MonoBehaviour
     public void TakeDamage()
     {
         health--;
+        GetComponent<SpriteRenderer>().color = Color.red;
+        Invoke("ResetColor", 0.3f);
+        gameController.healthText.text = $"Health: {health}";
         if (health <= 0)
             gameController.PlayerDestroyed(this);
+    }
+
+    void ResetColor()
+    {
+        GetComponent<SpriteRenderer>().color = Color.white;
     }
 }
