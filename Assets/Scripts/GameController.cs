@@ -84,6 +84,7 @@ public class GameController : MonoBehaviour
     int projectilesFinishedCount;
     Vector2Int playerFromCell;
     Soldier currentMessageTarget;
+    int initialSoldierCount;
 
     /// <summary>World position of the dock center (player start).</summary>
     public Vector2 DockCenterWorld => CellToWorld(dockCenterCell);
@@ -395,6 +396,7 @@ public class GameController : MonoBehaviour
         playerController.transform.position = new Vector3(start.x, start.y, playerController.transform.position.z);
         playerFromCell = WorldToCell(playerController.transform.position);
         AddSoldiers();
+        initialSoldierCount = spawnedSoldiers.Count;
         AddRocks();
         AddPickups();
         AddRandomProjectiles();
@@ -1053,9 +1055,12 @@ public class GameController : MonoBehaviour
     bool TryBlockWithShield(Projectile p)
     {
         Vector2Int hitDir = p.moveDirection;
-        Vector2Int behind = new Vector2Int(-GetPlayerFacing().x, -GetPlayerFacing().y);
+        Vector2Int facing = GetPlayerFacing();
+        Vector2Int fromBehind = facing;
+        Vector2Int fromRight = new Vector2Int(-facing.y, facing.x);
+        Vector2Int fromLeft = new Vector2Int(facing.y, -facing.x);
 
-        if (backShieldDurability.HasValue && hitDir == behind)
+        if (backShieldDurability.HasValue && hitDir == fromBehind)
         {
             backShieldDurability = backShieldDurability.Value - 1;
             if (backShieldDurability.Value <= 0)
@@ -1069,7 +1074,7 @@ public class GameController : MonoBehaviour
             }
             return true;
         }
-        if (leftHandShieldDurability.HasValue && hitDir == Vector2Int.left)
+        if (leftHandShieldDurability.HasValue && hitDir == fromLeft)
         {
             leftHandShieldDurability = leftHandShieldDurability.Value - 1;
             if (leftHandShieldDurability.Value <= 0)
@@ -1083,7 +1088,7 @@ public class GameController : MonoBehaviour
             }
             return true;
         }
-        if (rightHandShieldDurability.HasValue && hitDir == Vector2Int.right)
+        if (rightHandShieldDurability.HasValue && hitDir == fromRight)
         {
             rightHandShieldDurability = rightHandShieldDurability.Value - 1;
             if (rightHandShieldDurability.Value <= 0)
@@ -1181,6 +1186,11 @@ public class GameController : MonoBehaviour
         Vector2Int cell = WorldToCell(soldier.transform.position);
         spawnedSoldiers.Remove(soldier.gameObject);
         Destroy(soldier.gameObject, 0.1f);
+        if (!gameOver && initialSoldierCount > 0 && spawnedSoldiers.Count <= initialSoldierCount / 2)
+        {
+            GameOver("Too many have died in this pointless battle");
+            return;
+        }
         if (Random.value < 0.25f && (commonPickupPrefabs != null && commonPickupPrefabs.Length > 0 || rarePickupPrefabs != null && rarePickupPrefabs.Length > 0))
             SpawnPickupAtCell(cell, Random.value < 0.2f);
     }
@@ -1198,12 +1208,12 @@ public class GameController : MonoBehaviour
     }
 
     public bool gameOver = false;
-    void GameOver()
+    void GameOver(string instructionsMessage = null)
     {
         gameOver = true;
         gameOverScreen.SetActive(true);
         messagesDeliveredText.text = $"Messages Delivered: {messagesDeliveredCount}";
-        instructionsText.text = $"You died, maybe the next messenger won't get shot.";
+        instructionsText.text = instructionsMessage != null ? instructionsMessage : "You died, maybe the next messenger won't get shot.";
         pickupText.text = "";
         pickupTextBackground.SetActive(false);
     }
