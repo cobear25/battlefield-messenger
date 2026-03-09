@@ -20,6 +20,8 @@ public class PlayerController : MonoBehaviour
     public GameObject leftGoldSpear;
     public GameObject cape;
     public GameObject blueCape;
+    public AudioSource audioSource;
+    public AudioClip hitSound;
 
     public int movesRemaining = 0;
     bool isMoving;
@@ -160,6 +162,7 @@ public class PlayerController : MonoBehaviour
 
     public void TakeDamage()
     {
+        audioSource.PlayOneShot(hitSound);
         health--;
         GetComponent<SpriteRenderer>().color = Color.red;
         Invoke("ResetColor", 0.3f);

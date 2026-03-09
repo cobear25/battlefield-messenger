@@ -18,6 +18,8 @@ public class GameController : MonoBehaviour
     [Header("Pickups - assign prefab per type (sprite set on prefab)")]
     public GameObject[] commonPickupPrefabs;
     public GameObject[] rarePickupPrefabs;
+    [Header("Fish - separate from other pickups, scattered on map and in death drops")]
+    public GameObject fishPrefab;
     public Sprite[] soldierSprites;
     public TMP_Text instructionsText;
     public TMP_Text messagesDeliveredText;
@@ -33,9 +35,17 @@ public class GameController : MonoBehaviour
     public Transform moveControls;
     public Transform diagonalMoveControls;
     public TMP_Text stepsRemainingText;
+    public TMP_Text hungerText;
     public Transform compassArrow;
     public GameObject gameOverScreen;
+    public AudioSource audioSource;
+    public AudioClip gameOverSound;
+    public AudioClip eatFishSound;
+    public AudioClip messageDeliveredSound;
     int messagesDeliveredCount = 0;
+    const int HungerMax = 50;
+    int hunger = 0;
+    int stepsWhileStarving = 0;
     float cellSize = 1f;
 
     GameObject pendingPickup;
@@ -390,6 +400,9 @@ public class GameController : MonoBehaviour
             playerController.health = GetEffectiveMaxHealth();
             UpdateHealthDisplay();
         }
+        hunger = 0;
+        stepsWhileStarving = 0;
+        UpdateHungerDisplay();
         islandMask = GenerateIslandMask();
         SpawnGrid();
         Vector2 start = DockCenterWorld;
@@ -399,10 +412,12 @@ public class GameController : MonoBehaviour
         initialSoldierCount = spawnedSoldiers.Count;
         AddRocks();
         AddPickups();
+        AddFish();
         AddRandomProjectiles();
         PickNewObjective();
         UpdateMoveControlsPosition();
-        stepsRemainingText.text = $"Steps Remaining: 1/1";
+        stepsRemainingText.text = $"Steps: 1/1";
+        hungerText.text = $"Hunger: 0/{HungerMax}";
     }
 
     void AddSoldiers()
@@ -551,6 +566,23 @@ public class GameController : MonoBehaviour
         }
     }
 
+    void AddFish()
+    {
+        if (fishPrefab == null) return;
+        int fishCount = Random.Range(55, 105);
+        for (int i = 0; i < fishCount; i++)
+        {
+            Vector2Int cell = new Vector2Int(Random.Range(0, gridWidth), Random.Range(0, GridHeight));
+            if (!IsValidCell(cell.x, cell.y)) continue;
+            if (IsDockCell(cell.x, cell.y)) continue;
+            if (cell == dockCenterCell) continue;
+            if (HasSoldierAtCell(cell.x, cell.y)) continue;
+            if (HasRockAtCell(cell.x, cell.y)) continue;
+            if (HasPickupAtCell(cell.x, cell.y)) continue;
+            SpawnPickupWithPrefab(cell, fishPrefab);
+        }
+    }
+
     public GameObject SpawnPickupAtCell(Vector2Int cell, bool isRare)
     {
         GameObject[] prefabs = isRare ? rarePickupPrefabs : commonPickupPrefabs;
@@ -627,10 +659,18 @@ public class GameController : MonoBehaviour
         return playerController.baseMaxHealth + bonus;
     }
 
+    void ApplyHelmHealthChange(int oldMax, int currentHealth)
+    {
+        if (playerController == null) return;
+        int newMax = GetEffectiveMaxHealth();
+        int damageTaken = oldMax - currentHealth;
+        playerController.health = Mathf.Clamp(newMax - damageTaken, 1, newMax);
+    }
+
     public void UpdateHealthDisplay()
     {
         if (healthText != null && playerController != null)
-            healthText.text = $"Health: {playerController.health}/{GetEffectiveMaxHealth()}";
+            healthText.text = $"hp: {playerController.health}/{GetEffectiveMaxHealth()}";
     }
 
     void ClampPlayerHealthToMax()
@@ -649,14 +689,26 @@ public class GameController : MonoBehaviour
         if (p == null) return;
         Sprite sprite = pickup.GetComponent<SpriteRenderer>()?.sprite;
 
+        if (p.pickupType == Pickup.PickupType.Fish)
+        {
+            audioSource.PlayOneShot(eatFishSound);
+            hunger = 0;
+            stepsWhileStarving = 0;
+            UpdateHungerDisplay();
+            ConsumePickup(pickup);
+            return;
+        }
+
         if (p.pickupType == Pickup.PickupType.Helm || p.pickupType == Pickup.PickupType.GoldHelm)
         {
             if (!hasHead && headImage != null)
             {
+                int oldMax = GetEffectiveMaxHealth();
+                int currentHealth = playerController != null ? playerController.health : oldMax;
                 PlaceInSlot(headImage, ref hasHead, sprite);
                 equippedHead = p.pickupType;
+                ApplyHelmHealthChange(oldMax, currentHealth);
                 if (playerController != null) playerController.EquipHead(p.pickupType);
-                ClampPlayerHealthToMax();
                 UpdateHealthDisplay();
                 ConsumePickup(pickup);
                 return;
@@ -792,10 +844,13 @@ public class GameController : MonoBehaviour
         {
             if ((p.pickupType == Pickup.PickupType.Helm || p.pickupType == Pickup.PickupType.GoldHelm || p.pickupType == Pickup.PickupType.Headband) && headImage != null)
             {
+                int oldMax = GetEffectiveMaxHealth();
+                int currentHealth = playerController != null ? playerController.health : oldMax;
                 PlaceInSlot(headImage, ref hasHead, sprite);
                 equippedHead = p.pickupType;
+                if (p.pickupType == Pickup.PickupType.Helm || p.pickupType == Pickup.PickupType.GoldHelm)
+                    ApplyHelmHealthChange(oldMax, currentHealth);
                 if (playerController != null) playerController.EquipHead(p.pickupType);
-                ClampPlayerHealthToMax();
                 UpdateHealthDisplay();
                 place = true;
             }
@@ -893,6 +948,7 @@ public class GameController : MonoBehaviour
 
     void PickNewObjective()
     {
+        audioSource.PlayOneShot(messageDeliveredSound);
         if (currentMessageTarget != null)
             currentMessageTarget.SetAsMessageTarget(false);
         currentMessageTarget = null;
@@ -946,7 +1002,7 @@ public class GameController : MonoBehaviour
         int dy = Mathf.Abs(playerCell.y - targetCell.y);
         if (dx + dy != 1) return;
         messagesDeliveredCount++;
-        messagesDeliveredText.text = $"Messages Delivered: {messagesDeliveredCount}";
+        messagesDeliveredText.text = $"Msgs Delivered: {messagesDeliveredCount}";
         PickNewObjective();
     }
 
@@ -963,10 +1019,35 @@ public class GameController : MonoBehaviour
         }
     }
 
+    bool damagedFromHunger = false;
     public void PlayerStepped()
     {
-        stepsRemainingText.text = $"Steps Remaining: {playerController.movesRemaining}/{GetEffectiveMovesPerTurn()}";
+        if (playerController != null && !gameOver)
+        {
+            hunger = Mathf.Min(HungerMax, hunger + 1);
+            if (hunger >= HungerMax)
+            {
+                stepsWhileStarving++;
+                if (stepsWhileStarving % 3 == 0)
+                {
+                    damagedFromHunger = true;
+                    Debug.Log("damaged from hunger: " + damagedFromHunger);
+                    playerController.TakeDamage();
+                }
+            }
+            else
+                stepsWhileStarving = 0;
+            UpdateHungerDisplay();
+        }
+        if (stepsRemainingText != null)
+            stepsRemainingText.text = $"Steps: {playerController.movesRemaining}/{GetEffectiveMovesPerTurn()}";
         Invoke("UpdateMoveControlsPosition", 0.3f);
+    }
+
+    void UpdateHungerDisplay()
+    {
+        if (hungerText != null)
+            hungerText.text = $"Hunger: {hunger}/{HungerMax}";
     }
 
     public bool IsDiagonalMoveAllowed()
@@ -1135,6 +1216,8 @@ public class GameController : MonoBehaviour
                         toDestroy.Add(p);
                     else
                     {
+                        damagedFromHunger = false;
+                        Debug.Log("damaged from hunger: " + damagedFromHunger);
                         playerController.TakeDamage();
                         toDestroy.Add(p);
                     }
@@ -1191,8 +1274,16 @@ public class GameController : MonoBehaviour
             GameOver("Too many have died in this pointless battle");
             return;
         }
-        if (Random.value < 0.25f && (commonPickupPrefabs != null && commonPickupPrefabs.Length > 0 || rarePickupPrefabs != null && rarePickupPrefabs.Length > 0))
-            SpawnPickupAtCell(cell, Random.value < 0.2f);
+        if (Random.value < 0.25f)
+        {
+            bool dropFish = fishPrefab != null && Random.value < 0.3f;
+            if (dropFish && fishPrefab != null)
+                SpawnPickupWithPrefab(cell, fishPrefab);
+            else if (commonPickupPrefabs != null && commonPickupPrefabs.Length > 0 || rarePickupPrefabs != null && rarePickupPrefabs.Length > 0)
+                SpawnPickupAtCell(cell, Random.value < 0.2f);
+            else if (fishPrefab != null)
+                SpawnPickupWithPrefab(cell, fishPrefab);
+        }
     }
 
     public void ProjectileHit(Projectile projectile)
@@ -1203,16 +1294,24 @@ public class GameController : MonoBehaviour
 
     public void PlayerDestroyed(PlayerController player)
     {
-        Destroy(player.gameObject, 0.1f);
-        GameOver();
+        if (damagedFromHunger)
+        {
+            string message = "You starved to death, maybe the next messenger will eat more fish.";
+            GameOver(message);
+        }
+        else 
+        {
+            GameOver();
+        }
     }
 
     public bool gameOver = false;
     void GameOver(string instructionsMessage = null)
     {
+        audioSource.PlayOneShot(gameOverSound);
         gameOver = true;
         gameOverScreen.SetActive(true);
-        messagesDeliveredText.text = $"Messages Delivered: {messagesDeliveredCount}";
+        messagesDeliveredText.text = $"Msgs Delivered: {messagesDeliveredCount}";
         instructionsText.text = instructionsMessage != null ? instructionsMessage : "You died, maybe the next messenger won't get shot.";
         pickupText.text = "";
         pickupTextBackground.SetActive(false);
